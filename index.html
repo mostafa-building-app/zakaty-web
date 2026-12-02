@@ -478,7 +478,7 @@ function commitHawlStart(fromBlur){
   const v = el ? String(el.value||'').trim() : '';
   let changed = false;
   if (!v){
-    if (!fromBlur) return; // ما زال يكتب؛ الالتزام النهائي عند الخروج
+    if (!fromBlur){ updateHawlInfo(); updateHeadline(); return; } // ما زال يكتب؛ الالتزام النهائي عند الخروج — ونعيد تأكيد العنوان للحالة المحفوظة
     if (S.st.hawlStart !== '' || S.hawlErr){ S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); updateHeadline(); scheduleSave(); changed = true; }
   } else {
     const ok = validPastDate(v);
@@ -493,6 +493,10 @@ function commitHawlStart(fromBlur){
       S.st.hawlStart = ok; S.hawlErr=''; updateHawlInfo(); updateHeadline(); scheduleSave(); changed = true;
     }
   }
+  // تحديث مباشر لعنصري معلومات الحول والعنوان في نهاية كل مسارات الالتزام —
+  // بما فيها مسار «لا تغيير» (التاريخ نفسه محفوظ أصلًا) — فلا يبقى أي منهما
+  // على حالة قديمة بعد الحفظ، سواء جاء الالتزام من مؤقت توقف الكتابة أو من الخروج من الحقل أو من مسح التاريخ.
+  updateHawlInfo(); updateHeadline();
   // إعادة رسم آمنة: أثناء الكتابة قد يكون التركيز ما زال في الحقل فيُؤجَّل
   // الرسم؛ وعند الخروج يُنفَّذ فورًا (ومنها أي رسم مؤجل سابق).
   if (changed) safeRender();
@@ -694,8 +698,12 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
     h += '<label>العملة</label><select id="'+p+'_ccy">'+ccyOptions(f.ccy)+'</select>';
     h += '<label>القيمة ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
   }
-  h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label><input type="date" id="'+p+'_ownedDate" value="'+esc(ownedDateShown(f))+'">';
-  h += '<p class="hint">لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة.</p>';
+  // حقل نصي لا حقل تاريخ أصلي: حقل التاريخ الأصلي يخفي الكتابة الجزئية
+  // (قيمته '' حتى يكتمل التاريخ)، فلا يرى معالج «إضافة» التاريخ غير الصحيح
+  // أبدًا ويُحفظ البند بلا تاريخ بصمت. الحقل النصي يعرض ما كُتب حرفيًا في
+  // الـ DOM، فيتحقق منه validPastDate عند الضغطة.
+  h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label><input type="text" inputmode="numeric" dir="ltr" style="text-align:left" id="'+p+'_ownedDate" placeholder="2025-12-02" maxlength="10" value="'+esc(ownedDateShown(f))+'">';
+  h += '<p class="hint">اكتب التاريخ بصيغة سنة-شهر-يوم (مثال: 2025-12-02). لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة.</p>';
   h += '<div id="'+p+'_formErr"'+(S.formErr?' class="err"':'')+'>'+(S.formErr?esc(S.formErr):'')+'</div>';
   h += '<div style="margin-top:12px"><button class="btn" id="'+p+'_add">'+(S[ekey]?'حفظ التعديل':'إضافة')+'</button>'
     + (S[ekey] ? '<button class="btn ghost" id="'+p+'_cancel" type="button" style="margin-top:8px">إلغاء التعديل</button>' : '') + '</div>';
@@ -878,16 +886,24 @@ function delBtn(kind, id){
 // التاريخ غير محدد فعلًا. updateHeadline يحدّث العنصر مباشرة من غير إعادة
 // رسم كاملة، لأن إعادة الرسم تتأجل أثناء الكتابة في حقل (انظر safeRender)
 // فيبقى العنوان قديمًا بعد حفظ التاريخ من مؤقت توقف الكتابة.
-function headLineText(){
+// previewHawl اختياري: تاريخ صحيح كامل يُكتب الآن ولم يُلتزم به بعد —
+// نعرض العنوان المتوقع له فورًا أثناء الكتابة، حتى لا تبقى نافذة يظهر فيها
+// العنوان قديمًا بين اكتمال الكتابة والالتزام بعد 250ms.
+function headLineText(previewHawl){
   const c = calc();
   if (!c.reached) return 'سجّل مدخراتك وممتلكاتك واعرف زكاتك';
-  if (c.hawlState==='due') return 'الزكاة المستحقة: '+fmt(c.due)+' '+cur();
-  if (c.hawlState==='pending') return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(c.dueDate);
+  let hs = c.hawlState, dd = c.dueDate;
+  if (previewHawl !== undefined){
+    dd = hawlDueDate(previewHawl);
+    hs = !previewHawl ? 'none' : !dd ? 'none' : (today() >= dd ? 'due' : 'pending');
+  }
+  if (hs==='due') return 'الزكاة المستحقة: '+fmt(c.dueProjected)+' '+cur();
+  if (hs==='pending') return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(dd);
   return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — حدّد تاريخ الحول';
 }
-function updateHeadline(){
+function updateHeadline(previewHawl){
   const el = document.getElementById('headLine');
-  if (el) el.textContent = headLineText();
+  if (el) el.textContent = headLineText(previewHawl);
 }
 
 function render(){
@@ -1131,10 +1147,16 @@ function bindApp(){
     on('st_grams','input', e=>{S.st.grams=e.target.value; scheduleSave();});
     on('st_goldPrice','input', e=>{S.st.goldPrice=e.target.value; scheduleSave();});
     on('st_manualNisab','input', e=>{S.st.manualNisab=e.target.value; scheduleSave();});
-    bindDateCommit(document.getElementById('st_hawlStart'), commitHawlStart, ()=>{
+    bindDateCommit(document.getElementById('st_hawlStart'), commitHawlStart, (el)=>{
       // أي كتابة جديدة تمسح خطأً قديمًا فورًا من العرض، حتى لا يبقى ظاهرًا
       // أثناء تصحيح التاريخ.
       if (S.hawlErr){ S.hawlErr=''; updateHawlInfo(); }
+      // معاينة فورية للعنوان: لو القيمة المكتوبة الآن تاريخ صحيح كامل، نعرض
+      // العنوان المتوقع له فورًا من غير انتظار الالتزام؛ وإلا نعيد العنوان
+      // للحالة المحفوظة. هكذا لا يظهر العنوان قديمًا أبدًا أثناء الكتابة.
+      const v = el ? String(el.value||'').trim() : '';
+      const ok = validPastDate(v);
+      updateHeadline(ok ? ok : undefined);
     });
     on('refreshNow','click', ()=>refreshRates(true));
     on('exportCsv','click', exportCSV);
