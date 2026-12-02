@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>زكاتي — حاسبة الزكاة ودفتر الحسابات</title>
-<meta name="description" content="سجّل دخلك ومدخراتك وممتلكاتك، واحسب زكاتك وتابع دفعاتك. حساب شخصي يحفظ بياناتك ويتزامن على كل أجهزتك.">
+<meta name="description" content="سجّل مدخراتك وممتلكاتك، واحسب زكاتك وتابع دفعاتك. حساب شخصي يحفظ بياناتك ويتزامن على كل أجهزتك.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <style>
 :root{
@@ -155,6 +155,11 @@ const KINDS = [
   { value:'debt',   label:'دين عليا مستحق',           zakat:'debt' },
 ];
 const kindOf = v => KINDS.find(k=>k.value===v) || KINDS[0];
+// تقسيم الأنواع بين صفحتي المدخرات والممتلكات (العرض فقط — الحساب في calc() لا يتغير)
+const SAV_KINDS = ['cash','gold','silver','invest','owed'];
+const PROP_KINDS = ['home','trade','debt'];
+const SAV_KIND_OBJS = SAV_KINDS.map(kindOf);
+const PROP_KIND_OBJS = PROP_KINDS.map(kindOf);
 const today = () => new Date().toISOString().slice(0,10);
 const num = s => {
   const t = String(s==null?'':s)
@@ -191,12 +196,12 @@ let S = {
   rates: { ts:0, date:'', usd:{} },
   ratePhase: 'idle', rateMsg: '',
   saveState: 'saved',        // saved | saving | error
-  fi: { date: today(), source:'', amount:'', ccy:'EGP', conv:true },
-  fa: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21' },
+  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'' },
+  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'' },
   fp: { date: today(), to:'', amount:'', ccy:'EGP' },
   formErr: '',
   delConfirm: null,
-  editInc: null, editAst: null, editPay: null,   // ids being edited in place
+  editSav: null, editProp: null, editPay: null,   // ids being edited in place
   hawlErr: '',
 };
 let saveTimer = null;
@@ -366,8 +371,12 @@ async function loadState(){
   if (data && data.data){
     const d = data.data;
     S.st = {...DEFAULT_SETTINGS, ...(d.settings||{})};
+    // قيم قديمة غير صالحة (مثل سنة 0002 من نسخة سابقة) تُمسح حتى لا تعرض
+    // تواريخ هجرية بلا معنى؛ القيم الصالحة تبقى كما هي.
+    if (S.st.hawlStart && !validPastDate(S.st.hawlStart)) S.st.hawlStart='';
     S.incomes = Array.isArray(d.incomes)?d.incomes:[];
     S.assets = Array.isArray(d.assets)?d.assets:[];
+    S.assets.forEach(a=>{ if (a && a.ownedDate && !validPastDate(a.ownedDate)) a.ownedDate=''; });
     S.pays = Array.isArray(d.pays)?d.pays:[];
   }
 }
@@ -429,26 +438,61 @@ function updateHawlInfo(){
   const el = document.getElementById('hawlInfo');
   if (el) el.innerHTML = hawlInfoHtml();
 }
-function setHawlStart(v, fromTyping){
-  v = String(v||'').trim();
+/* ---------- التحقق من التواريخ والالتزام بها ---------- */
+// تاريخ ميلادي صحيح: صيغة YYYY-MM-DD، تاريخ تقويمي حقيقي (لا 30 فبراير —
+// new Date يلفّ التواريخ المستحيلة إلى الشهر التالي)، سنة معقولة (1900–2100)،
+// وليس في المستقبل. ترجع التاريخ كما هو لو صالح، وإلا ''.
+function validPastDate(v){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v||'').trim());
+  if (!m) return '';
+  const y=+m[1], mo=+m[2], d=+m[3];
+  if (y<1900 || y>2100) return '';
+  const dt = new Date(y, mo-1, d);
+  if (isNaN(dt.getTime())) return '';
+  if (dt.getFullYear()!==y || dt.getMonth()!==mo-1 || dt.getDate()!==d) return '';
+  const now = new Date(); now.setHours(0,0,0,0);
+  if (dt.getTime() > now.getTime()) return '';
+  return String(v).trim();
+}
+// حقول التاريخ الأصلية تطلق change أثناء الكتابة في بعض المتصفحات، فالالتزام
+// الفوري أثناء الكتابة يحفظ تواريخ جزئية أو سخيفة (مثل سنة 0002) ويعيد بناء
+// الصفحة فيضيّع بقية الكتابة. لذلك لا نلتزم أبدًا أثناء الكتابة: الالتزام
+// يكون عند الخروج من الحقل (blur) أو بعد توقف الكتابة 250ms، وأي كتابة
+// جديدة تلغي الالتزام المؤجل.
+function bindDateCommit(el, commit){
+  if (!el) return;
+  let t = null;
+  el.addEventListener('input', ()=>{ clearTimeout(t); t = null; });
+  el.addEventListener('change', ()=>{ clearTimeout(t); t = setTimeout(()=>commit(false), 250); });
+  el.addEventListener('blur', ()=>{ clearTimeout(t); commit(true); });
+}
+// يلتزم بتاريخ بلوغ النصاب عند الخروج من الحقل (أو بعد توقف الكتابة):
+// تاريخ صحيح فقط (انظر validPastDate). أثناء الكتابة لا يُحفظ شيء ولا
+// تظهر أخطاء ولا تُمسح القيمة المحفوظة. عند الالتزام بتاريخ غير صحيح يظهر
+// خطأ عربي بجانب الحقل ويعود الحقل للقيمة المحفوظة قبل ذلك.
+function commitHawlStart(fromBlur){
+  const el = document.getElementById('st_hawlStart');
+  const v = el ? String(el.value||'').trim() : '';
+  let changed = false;
   if (!v){
-    if (fromTyping) return; // المستخدم لسه بيكتب تاريخًا جزئيًا، ما تمسحش القيمة المحفوظة
-    S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); scheduleSave(); render(); return;
+    if (!fromBlur) return; // ما زال يكتب؛ الالتزام النهائي عند الخروج
+    if (S.st.hawlStart !== '' || S.hawlErr){ S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); scheduleSave(); changed = true; }
+  } else {
+    const ok = validPastDate(v);
+    if (!ok){
+      if (!fromBlur) return; // ما زال يكتب؛ لا خطأ ولا إعادة ضبط بعد
+      S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح بين سنة 1900 و2100 وفي الماضي (يوم/شهر/سنة)، أو اختره من التقويم.';
+      updateHawlInfo();
+      if (el) el.value = S.st.hawlStart || '';
+      changed = true;
+    } else if (ok !== S.st.hawlStart || S.hawlErr){
+      S.st.hawlStart = ok; S.hawlErr=''; updateHawlInfo(); scheduleSave(); changed = true;
+    }
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)){
-    // صيغة غير مكتملة (مثل "2026-11" أثناء الكتابة، والمتصفح قد يفسّرها
-    // كتاريخ صحيح): لا تغيّر القيمة المحفوظة
-    if (fromTyping) return;
-    S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح (يوم/شهر/سنة) أو اختره من التقويم.'; updateHawlInfo(); return;
-  }
-  const d = new Date(v+'T00:00:00');
-  if (isNaN(d.getTime())){ S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح (يوم/شهر/سنة) أو اختره من التقويم.'; updateHawlInfo(); return; }
-  if (d > new Date()){ S.hawlErr='تاريخ بلوغ النصاب لازم يكون في الماضي، مش في المستقبل.'; updateHawlInfo(); return; }
-  S.st.hawlStart = v; S.hawlErr=''; updateHawlInfo(); scheduleSave();
-  // القيمة اكتملت والتاريخ محفوظ: حدّث الترويسة والملخص فورًا بدل ما يفضل
-  // النص القديم لحد التنقل التالي. أثناء الكتابة (fromTyping) لا نعيد الرسم
-  // حتى لا نضيّع ما يُكتب؛ وحدث change يأتي بعد اكتمال الإدخال فيعيد الرسم.
-  if (!fromTyping) render();
+  // إعادة رسم آمنة: أثناء الكتابة قد يكون التركيز ما زال في الحقل فيُؤجَّل
+  // الرسم؛ وعند الخروج يُنفَّذ فورًا (ومنها أي رسم مؤجل سابق).
+  if (changed) safeRender();
+  else if (fromBlur) flushDeferredRender();
 }
 function daysUntil(iso){
   const d = new Date((iso||'')+'T00:00:00');
@@ -460,7 +504,7 @@ function daysUntil(iso){
 // عملة نماذج الإدخال تتبع عملة العرض دائمًا (ما لم يغيّرها المستخدم بنفسه من النموذج).
 function syncFormCcy(){
   const b = base();
-  S.fi.ccy = b; S.fa.ccy = b; S.fp.ccy = b;
+  S.fsv.ccy = b; S.fpr.ccy = b; S.fp.ccy = b;
 }
 
 /* ---------- تصدير ونسخ احتياطي ---------- */
@@ -493,8 +537,8 @@ function exportCSV(){
   S.incomes.forEach(i=>L.push([i.date,i.source,i.amount,i.ccy||base()].map(csvCell).join(',')));
   L.push('');
   L.push('المدخرات والممتلكات');
-  L.push('النوع,الاسم,القيمة,التفاصيل');
-  S.assets.forEach(a=>L.push([kindOf(a.kind).label,a.name,(assetValue(a)==null?'':assetValue(a)),(a.grams?a.grams+' جرام عيار '+(a.karat||24):(a.amount+' '+(a.ccy||base())))].map(csvCell).join(',')));
+  L.push('النوع,الاسم,القيمة,التفاصيل,تاريخ الامتلاك,ميعاد الحول');
+  S.assets.forEach(a=>L.push([kindOf(a.kind).label,a.name,(assetValue(a)==null?'':assetValue(a)),(a.grams?a.grams+' جرام عيار '+(a.karat||24):(a.amount+' '+(a.ccy||base()))),a.ownedDate||'',(a.ownedDate?hawlDueDate(a.ownedDate):'')].map(csvCell).join(',')));
   L.push('');
   L.push('دفعات الزكاة');
   L.push('التاريخ,لمن,المبلغ,العملة');
@@ -580,7 +624,7 @@ async function signOut(){
 /* ---------- العرض ---------- */
 function tabsBar(){
   const tabs = [
-    ['sum','الملخص'],['inc','الدخل'],['ast','المدخرات والممتلكات'],['pay','دفعات الزكاة'],['about','عن الزكاة'],['set','الإعدادات']
+    ['sum','الملخص'],['sav','المدخرات'],['prop','الممتلكات'],['pay','دفعات الزكاة'],['about','عن الزكاة'],['set','الإعدادات']
   ];
   return '<div class="tabs">'+tabs.map(([v,l])=>'<button data-tab="'+v+'" class="'+(S.tab===v?'on':'')+'">'+l+'</button>').join('')+'</div>';
 }
@@ -631,28 +675,52 @@ function viewSummary(){
 const fact = (k,v)=>'<div class="fact"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';
 const factBig = (k,v)=>'<div class="fact big"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';
 
-function viewIncome(){
-  const c = calc();
-  let h = '<div class="card"><h2>سجّل دخل جديد</h2>';
-  h += '<label>التاريخ</label><input type="date" id="fi_date" value="'+esc(S.fi.date)+'">';
-  h += '<label>المصدر (مرتب، مشروع…)</label><input id="fi_source" value="'+esc(S.fi.source)+'" placeholder="مثال: مرتب ديسمبر">';
-  h += '<label>عملة الدخل</label><select id="fi_ccy">'+ccyOptions(S.fi.ccy)+'</select>';
-  h += '<label>المبلغ ('+ccyName(S.fi.ccy)+')</label><input inputmode="decimal" id="fi_amount" value="'+esc(S.fi.amount)+'">';
-  if (S.fi.ccy!==base()){
-    h += '<label>التحويل لـ'+cur()+'</label><select id="fi_conv">'
-      + '<option value="yes"'+(S.fi.conv?' selected':'')+'>حوّله لـ'+cur()+' بسعر اليوم</option>'
-      + '<option value="no"'+(S.fi.conv?'':' selected')+'>سيبه بعملته</option></select>';
-    const r = rateTo(S.fi.ccy, base());
-    if (S.fi.conv && r!=null && num(S.fi.amount)>0)
-      h += '<p class="hint">'+fmt(num(S.fi.amount))+' '+ccyName(S.fi.ccy)+' ≈ '+fmt(num(S.fi.amount)*r)+' '+cur()+' (السعر وقت التسجيل هيتثبت)</p>';
+/* ---------- نماذج وقوائم المدخرات والممتلكات ---------- */
+// نموذج إضافة/تعديل بند: f هو حالة النموذج (S.fsv أو S.fpr)، kinds قائمة أنواع
+// الصفحة، p بادئة معرّفات الحقول (sv للمدخرات، pr للممتلكات)، ekey مفتاح حالة التعديل.
+function assetFormHtml(f, kinds, p, ekey, title, hint){
+  let h = '<div class="card"><h2>'+title+'</h2>';
+  h += '<label>النوع</label><select id="'+p+'_kind">'+kinds.map(k=>'<option value="'+k.value+'"'+(k.value===f.kind?' selected':'')+'>'+k.label+'</option>').join('')+'</select>';
+  h += '<label>الاسم (اختياري)</label><input id="'+p+'_name" value="'+esc(f.name)+'">';
+  if (f.kind==='gold'){
+    h += '<label>العيار</label><select id="'+p+'_karat">'
+      + ['24','21','18'].map(k=>'<option value="'+k+'"'+(k===f.karat?' selected':'')+'>عيار '+k+'</option>').join('')+'</select>';
+    h += '<label>الوزن بالجرام</label><input inputmode="decimal" id="'+p+'_grams" value="'+esc(f.grams)+'">';
+  } else {
+    h += '<label>العملة</label><select id="'+p+'_ccy">'+ccyOptions(f.ccy)+'</select>';
+    h += '<label>القيمة ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
   }
-  if (S.formErr) h += '<div class="callout warn"><b>مش قادر أحوّل</b>'+esc(S.formErr)+'</div>';
-  h += '<div style="margin-top:12px"><button class="btn" id="addIncome">'+(S.editInc?'حفظ التعديل':'إضافة الدخل')+'</button>'
-    + (S.editInc ? '<button class="btn ghost" id="cancelEditInc" type="button" style="margin-top:8px">إلغاء التعديل</button>' : '') + '</div>';
-  h += '<div class="callout note"><b>الدخل نفسه مش بتتحسب عليه زكاة</b>اللي بيتحسب هو اللي فاضل منه كمدخرات بعد مصاريفك. سجّل المتبقي في قسم المدخرات والممتلكات.</div>';
-  h += '<div style="margin-top:10px"><button class="btn ghost" id="gotoAssets">سجّل المتبقي كمدخرات</button></div></div>';
-  h += '<div class="card"><h2>سجل الدخل ('+fmt(S.incomes.length)+')</h2>';
-  if (!S.incomes.length) h += '<p class="hint">لسه مفيش دخل مسجل.</p>';
+  h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label><input type="date" id="'+p+'_ownedDate" value="'+esc(f.ownedDate||'')+'">';
+  h += '<p class="hint">لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة.</p>';
+  if (S.formErr) h += '<div class="err">'+esc(S.formErr)+'</div>';
+  h += '<div style="margin-top:12px"><button class="btn" id="'+p+'_add">'+(S[ekey]?'حفظ التعديل':'إضافة')+'</button>'
+    + (S[ekey] ? '<button class="btn ghost" id="'+p+'_cancel" type="button" style="margin-top:8px">إلغاء التعديل</button>' : '') + '</div>';
+  h += '<p class="hint">'+hint+'</p></div>';
+  return h;
+}
+function assetEntryHtml(a, idx){
+  const v = assetValue(a);
+  let s = (a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
+    + ' · '+kindOf(a.kind).label+' · '+(kindOf(a.kind).zakat==='yes'?'خاضع للزكاة':kindOf(a.kind).zakat==='debt'?'بيتخصم':'غير خاضع');
+  if (a.ownedDate){
+    const dd = hawlDueDate(a.ownedDate);
+    s += '<br>امتلكه في: '+dateAr(a.ownedDate);
+    if (dd) s += ' · ميعاد حوله: '+dateAr(dd);
+  }
+  return '<div class="entry"><div><div class="t">'+fmt(idx+1)+'. '+esc(a.name)+': '+(v==null?'السعر مش متاح':fmt(v)+' '+cur())+'</div>'
+    + '<div class="s">'+s+'</div></div>'
+    + '<div style="display:flex;gap:6px;flex-shrink:0">'+editBtn('ast', a.id)+delBtn('ast', a.id)+'</div></div>';
+}
+function viewSavings(){
+  let h = assetFormHtml(S.fsv, SAV_KIND_OBJS, 'sv', 'editSav', 'أضف مدخرات', 'الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار.');
+  const items = S.assets.filter(a=>SAV_KINDS.includes(a.kind));
+  h += '<div class="card"><h2>المدخرات ('+fmt(items.length)+')</h2>';
+  if (!items.length) h += '<p class="hint">لسه مفيش مدخرات مسجلة.</p>';
+  else h += items.map((a,i)=>assetEntryHtml(a,i)).join('');
+  h += '</div>';
+  h += '<div class="card"><h2>سجل الدخل السابق ('+fmt(S.incomes.length)+')</h2>';
+  h += '<p class="hint">صفحة الدخل اتلغت، والدخل القديم محفوظ هنا للاطلاع بس — الدخل نفسه مش بتتحسب عليه زكاة، واللي بيتحسب هو المدخرات.</p>';
+  if (!S.incomes.length) h += '<p class="hint">مفيش دخل قديم مسجل.</p>';
   else {
     const incBase = S.incomes.reduce((t,i)=>{const c=i.ccy||base(); return t+(c===base()?i.amount:(i.conv&&i.rate?i.amount*i.rate:0));},0);
     const kept = {};
@@ -661,35 +729,23 @@ function viewIncome(){
     h += '<div class="facts">'+fact('الإجمالي', fmt(incBase)+' '+cur()+(keptText?' + '+keptText:''))+'</div>';
     h += S.incomes.map(i=>'<div class="entry"><div><div class="t">'+esc(i.source)+': '+fmt(i.amount)+' '+ccyName(i.ccy||base())+(i.conv&&i.rate?' ≈ '+fmt(i.amount*i.rate)+' '+cur():'')+'</div>'
       + '<div class="s">'+dateAr(i.date)+(i.ccy&&i.ccy!==base()?(i.conv?' · اتحوّل بسعر وقت التسجيل':' · بعملته الأصلية'):'')+'</div></div>'
-      + '<div style="display:flex;gap:6px;flex-shrink:0">'+editBtn('inc', i.id)+delBtn('inc', i.id)+'</div></div>').join('');
+      + delBtn('inc', i.id) + '</div>').join('');
   }
   h += '</div>';
   return h;
 }
-function viewAssets(){
-  let h = '<div class="card"><h2>أضف مدخرات أو ممتلكات</h2>';
-  h += '<label>النوع</label><select id="fa_kind">'+KINDS.map(k=>'<option value="'+k.value+'"'+(k.value===S.fa.kind?' selected':'')+'>'+k.label+'</option>').join('')+'</select>';
-  h += '<label>الاسم (اختياري)</label><input id="fa_name" value="'+esc(S.fa.name)+'">';
-  if (S.fa.kind==='gold'){
-    h += '<label>العيار</label><select id="fa_karat">'
-      + ['24','21','18'].map(k=>'<option value="'+k+'"'+(k===S.fa.karat?' selected':'')+'>عيار '+k+'</option>').join('')+'</select>';
-    h += '<label>الوزن بالجرام</label><input inputmode="decimal" id="fa_grams" value="'+esc(S.fa.grams)+'">';
-  } else {
-    h += '<label>العملة</label><select id="fa_ccy">'+ccyOptions(S.fa.ccy)+'</select>';
-    h += '<label>القيمة ('+ccyName(S.fa.ccy)+')</label><input inputmode="decimal" id="fa_amount" value="'+esc(S.fa.amount)+'">';
-  }
-  h += '<div style="margin-top:12px"><button class="btn" id="addAsset">'+(S.editAst?'حفظ التعديل':'إضافة')+'</button>'
-    + (S.editAst ? '<button class="btn ghost" id="cancelEditAst" type="button" style="margin-top:8px">إلغاء التعديل</button>' : '') + '</div>';
-  h += '<p class="hint">الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار. الديون المستحقة عليك بتتخصم من المال الخاضع.</p></div>';
-  h += '<div class="card"><h2>القائمة ('+fmt(S.assets.length)+')</h2>';
-  if (!S.assets.length) h += '<p class="hint">لسه مفيش حاجة مسجلة.</p>';
-  else h += S.assets.map((a,idx)=>{
-    const v = assetValue(a);
-    return '<div class="entry"><div><div class="t">'+fmt(idx+1)+'. '+esc(a.name)+': '+(v==null?'السعر مش متاح':fmt(v)+' '+cur())+'</div>'
-      + '<div class="s">'+(a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
-      + ' · '+kindOf(a.kind).label+' · '+(kindOf(a.kind).zakat==='yes'?'خاضع للزكاة':kindOf(a.kind).zakat==='debt'?'بيتخصم':'غير خاضع')+'</div></div>'
-      + '<div style="display:flex;gap:6px;flex-shrink:0">'+editBtn('ast', a.id)+delBtn('ast', a.id)+'</div></div>';
-  }).join('');
+function viewProperties(){
+  let h = assetFormHtml(S.fpr, PROP_KIND_OBJS, 'pr', 'editProp', 'أضف ممتلكات أو ديون', 'بضاعة التجارة خاضعة للزكاة بقيمتها، والسكن والعربية والأثاث للاستخدام غير خاضعة، والديون المستحقة عليك بتتخصم من المال الخاضع.');
+  const props = S.assets.filter(a=>a.kind==='home'||a.kind==='trade');
+  h += '<div class="card"><h2>الممتلكات ('+fmt(props.length)+')</h2>';
+  if (!props.length) h += '<p class="hint">لسه مفيش ممتلكات مسجلة.</p>';
+  else h += props.map((a,i)=>assetEntryHtml(a,i)).join('');
+  h += '</div>';
+  const debts = S.assets.filter(a=>a.kind==='debt');
+  h += '<div class="card"><h2>ديون مستحقة عليك ('+fmt(debts.length)+')</h2>';
+  h += '<p class="hint">الديون المستحقة عليك بتتخصم من المال الخاضع للزكاة.</p>';
+  if (!debts.length) h += '<p class="hint">مفيش ديون مسجلة.</p>';
+  else h += debts.map((a,i)=>assetEntryHtml(a,i)).join('');
   h += '</div>';
   return h;
 }
@@ -840,7 +896,7 @@ function render(){
     const isLogin = S.authMode==='login';
     app.innerHTML = '<div class="wrap">'
       + '<div class="auth-hero"><div class="moon">🌙</div><h1>زكاتي</h1>'
-      + '<p>سجّل دخلك ومدخراتك وممتلكاتك، واحسب زكاتك وتابع دفعاتك — بياناتك محفوظة على حسابك ومتزامنة على كل أجهزتك.</p></div>'
+      + '<p>سجّل مدخراتك وممتلكاتك، واحسب زكاتك وتابع دفعاتك — بياناتك محفوظة على حسابك ومتزامنة على كل أجهزتك.</p></div>'
       + '<div class="card">'
       + '<div class="switcher"><button id="swLogin" class="'+(isLogin?'on':'')+'">تسجيل الدخول</button><button id="swSignup" class="'+(isLogin?'':'on')+'">حساب جديد</button></div>'
       + '<form id="authForm">'
@@ -870,14 +926,14 @@ function render(){
     if (dLeft!=null && dLeft<=0) hawlBanner = '<div class="banner" style="background:#fbe9e7;border-color:#f2c4bd;color:#8c2b20">ميعاد الزكاة حلّ — الزكاة مستحقة الآن ('+dateAr(c.dueDate)+').</div>';
     else if (dLeft!=null && dLeft<=30) hawlBanner = '<div class="banner">ميعاد الزكاة بعد '+fmt(dLeft)+' يوم ('+dateAr(c.dueDate)+').</div>';
   }
-  const headLine = !c.reached ? 'سجّل دخلك ومدخراتك واعرف زكاتك'
+  const headLine = !c.reached ? 'سجّل مدخراتك وممتلكاتك واعرف زكاتك'
     : c.hawlState==='due' ? 'الزكاة المستحقة: '+fmt(c.due)+' '+cur()
     : c.hawlState==='pending' ? 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(c.dueDate)
     : 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — حدّد تاريخ الحول';
   let body = '';
   if (S.tab==='sum') body = viewSummary();
-  else if (S.tab==='inc') body = viewIncome();
-  else if (S.tab==='ast') body = viewAssets();
+  else if (S.tab==='sav') body = viewSavings();
+  else if (S.tab==='prop') body = viewProperties();
   else if (S.tab==='pay') body = viewPays();
   else if (S.tab==='about') body = viewAbout();
   else body = viewSettings();
@@ -896,10 +952,74 @@ function render(){
   renderSaveDot();
 }
 
+// يلتزم بتاريخ امتلاك البند عند الخروج من الحقل (أو بعد توقف الكتابة):
+// تاريخ صحيح فقط (انظر validPastDate). أثناء الكتابة لا يتغير شيء،
+// والقيمة الصالحة السابقة في النموذج تبقى كما هي. عند الالتزام بتاريخ
+// غير صحيح يظهر خطأ عربي ويعود الحقل للقيمة الصالحة السابقة.
+function commitOwnedDate(p, fkey, fromBlur){
+  const el = document.getElementById(p+'_ownedDate');
+  const f = S[fkey];
+  const v = el ? String(el.value||'').trim() : '';
+  if (!v){
+    if (!fromBlur) return;
+    if (f.ownedDate !== ''){ f.ownedDate=''; S.formErr=''; }
+    return;
+  }
+  const ok = validPastDate(v);
+  if (!ok){
+    if (!fromBlur) return;
+    S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.';
+    if (el) el.value = f.ownedDate || '';
+    safeRender();
+    return;
+  }
+  if (ok !== f.ownedDate){ f.ownedDate = ok; S.formErr=''; }
+}
+
+/* ---------- ربط نموذج المدخرات/الممتلكات ---------- */
+// p بادئة معرّفات الحقول (sv للمدخرات، pr للممتلكات)، fkey مفتاح حالة النموذج،
+// ekey مفتاح حالة التعديل. المنطق واحد للصفحتين؛ نوع البند يحدد فرع الذهب أو القيمة.
+function bindAssetForm(p, fkey, ekey){
+  const F = () => S[fkey];
+  const on = (id, ev, fn) => { const el=document.getElementById(id); if(el) el.addEventListener(ev, fn); };
+  on(p+'_kind','change', e=>{F().kind=e.target.value; render();});
+  on(p+'_name','input', e=>{F().name=e.target.value;});
+  on(p+'_karat','change', e=>{F().karat=e.target.value;});
+  on(p+'_grams','input', e=>{F().grams=e.target.value;});
+  on(p+'_ccy','change', e=>{F().ccy=e.target.value;});
+  on(p+'_amount','input', e=>{F().amount=e.target.value;});
+  bindDateCommit(document.getElementById(p+'_ownedDate'), (fromBlur)=>commitOwnedDate(p, fkey, fromBlur));
+  on(p+'_add','click', ()=>{
+    const f = F();
+    // يقرأ القيمة المعروضة مباشرة كاحتياط لو لم يصل التزام blur بعد، ثم
+    // يتحقق بنفس قواعد validPastDate (صيغة، تاريخ حقيقي، 1900–2100، ماضٍ).
+    let ownedDate = String(f.ownedDate || domVal(p+'_ownedDate') || '').trim();
+    if (ownedDate && !validPastDate(ownedDate)){
+      S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.'; render(); return;
+    }
+    S.formErr='';
+    let rec;
+    if (f.kind==='gold'){
+      const g=num(f.grams || domVal(p+'_grams')); if(g<=0) return;
+      rec = { id:S[ekey]||uid(), kind:'gold', name:(f.name || domVal(p+'_name') || '').trim()||('ذهب عيار '+f.karat), amount:0, grams:g, karat:num(f.karat)||21, ownedDate };
+      f.name=''; f.grams='';
+    } else {
+      const a=num(f.amount || domVal(p+'_amount')); if(a<=0) return;
+      rec = { id:S[ekey]||uid(), kind:f.kind, name:(f.name || domVal(p+'_name') || '').trim()||kindOf(f.kind).label, amount:a, ccy:f.ccy, ownedDate };
+      f.name=''; f.amount='';
+    }
+    if (S[ekey]) S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
+    else S.assets = [...S.assets, rec];
+    S[ekey]=null; f.ownedDate='';
+    render(); scheduleSave();
+  });
+  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; render(); });
+}
+
 function bindApp(){
   document.getElementById('signout').addEventListener('click', signOut);
   document.getElementById('refreshBtn').addEventListener('click', ()=>refreshRates(true));
-  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click', ()=>{ S.tab=b.getAttribute('data-tab'); render(); }));
+  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click', ()=>{ S.tab=b.getAttribute('data-tab'); S.formErr=''; render(); }));
   document.querySelectorAll('[data-delask]').forEach(b=>b.addEventListener('click', ()=>{ S.delConfirm=b.getAttribute('data-delask'); render(); }));
   document.querySelectorAll('[data-delgo]').forEach(b=>b.addEventListener('click', ()=>{
     const [kind,id] = b.getAttribute('data-delgo').split(':');
@@ -910,15 +1030,13 @@ function bindApp(){
   }));
   document.querySelectorAll('[data-editask]').forEach(b=>b.addEventListener('click', ()=>{
     const [kind,id] = b.getAttribute('data-editask').split(':');
-    if (kind==='inc'){
-      const it = S.incomes.find(x=>String(x.id)===id); if(!it) return;
-      S.fi = { date:it.date, source:it.source, amount:String(it.amount), ccy:it.ccy||base(), conv:!!it.conv };
-      S.editInc = id; S.tab='inc';
-    }
     if (kind==='ast'){
       const it = S.assets.find(x=>String(x.id)===id); if(!it) return;
-      S.fa = { kind:it.kind, name:it.name||'', amount:String(it.amount||''), ccy:it.ccy||base(), grams:it.grams!=null?String(it.grams):'', karat:String(it.karat||'21') };
-      S.editAst = id; S.tab='ast';
+      const isSav = SAV_KINDS.includes(it.kind);
+      const f = isSav ? S.fsv : S.fpr;
+      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||'';
+      if (isSav){ S.editSav=id; S.editProp=null; S.tab='sav'; }
+      else { S.editProp=id; S.editSav=null; S.tab='prop'; }
     }
     if (kind==='pay'){
       const it = S.pays.find(x=>String(x.id)===id); if(!it) return;
@@ -934,55 +1052,8 @@ function bindApp(){
     on('baseSel','change', e=>{ S.st.base=e.target.value; syncFormCcy(); render(); scheduleSave(); });
     on('gotoHawl','click', ()=>{ S.tab='set'; render(); window.scrollTo(0,0); });
   }
-  if (S.tab==='inc'){
-    on('fi_date','change', e=>{S.fi.date=e.target.value;});
-    on('fi_source','input', e=>{S.fi.source=e.target.value;});
-    on('fi_ccy','change', e=>{S.fi.ccy=e.target.value; render();});
-    on('fi_amount','input', e=>{S.fi.amount=e.target.value;});
-    on('fi_conv','change', e=>{S.fi.conv = e.target.value==='yes'; render();});
-    on('addIncome','click', ()=>{
-      const a=num(S.fi.amount || domVal('fi_amount')); if(a<=0) return;
-      let rate;
-      if (S.fi.ccy!==base() && S.fi.conv){
-        const r=rateTo(S.fi.ccy,base());
-        if (r==null){ S.formErr='سعر العملة مش متاح دلوقتي. اضغط تحديث الأسعار أو سيب المبلغ بعملته الأصلية.'; render(); return; }
-        rate=r;
-      }
-      S.formErr='';
-      const rec = { id:S.editInc||uid(), date:S.fi.date || domVal('fi_date') || today(), source:(S.fi.source || domVal('fi_source') || '').trim()||'دخل', amount:a, ccy:S.fi.ccy, conv:S.fi.ccy!==base()&&S.fi.conv, rate };
-      if (S.editInc) S.incomes = S.incomes.map(x=>String(x.id)===String(S.editInc)?rec:x);
-      else S.incomes = [rec, ...S.incomes];
-      S.editInc=null; S.fi.source=''; S.fi.amount='';
-      render(); scheduleSave();
-    });
-    on('cancelEditInc','click', ()=>{ S.editInc=null; S.fi.source=''; S.fi.amount=''; render(); });
-    on('gotoAssets','click', ()=>{ S.tab='ast'; render(); window.scrollTo(0,0); });
-  }
-  if (S.tab==='ast'){
-    on('fa_kind','change', e=>{S.fa.kind=e.target.value; render();});
-    on('fa_name','input', e=>{S.fa.name=e.target.value;});
-    on('fa_karat','change', e=>{S.fa.karat=e.target.value;});
-    on('fa_grams','input', e=>{S.fa.grams=e.target.value;});
-    on('fa_ccy','change', e=>{S.fa.ccy=e.target.value;});
-    on('fa_amount','input', e=>{S.fa.amount=e.target.value;});
-    on('addAsset','click', ()=>{
-      let rec;
-      if (S.fa.kind==='gold'){
-        const g=num(S.fa.grams || domVal('fa_grams')); if(g<=0) return;
-        rec = { id:S.editAst||uid(), kind:'gold', name:(S.fa.name || domVal('fa_name') || '').trim()||('ذهب عيار '+S.fa.karat), amount:0, grams:g, karat:num(S.fa.karat)||21 };
-        S.fa.name=''; S.fa.grams='';
-      } else {
-        const a=num(S.fa.amount || domVal('fa_amount')); if(a<=0) return;
-        rec = { id:S.editAst||uid(), kind:S.fa.kind, name:(S.fa.name || domVal('fa_name') || '').trim()||kindOf(S.fa.kind).label, amount:a, ccy:S.fa.ccy };
-        S.fa.name=''; S.fa.amount='';
-      }
-      if (S.editAst) S.assets = S.assets.map(x=>String(x.id)===String(S.editAst)?rec:x);
-      else S.assets = [...S.assets, rec];
-      S.editAst=null;
-      render(); scheduleSave();
-    });
-    on('cancelEditAst','click', ()=>{ S.editAst=null; S.fa.name=''; S.fa.grams=''; S.fa.amount=''; render(); });
-  }
+  if (S.tab==='sav') bindAssetForm('sv', 'fsv', 'editSav');
+  if (S.tab==='prop') bindAssetForm('pr', 'fpr', 'editProp');
   if (S.tab==='pay'){
     on('fp_date','change', e=>{S.fp.date=e.target.value;});
     on('fp_to','input', e=>{S.fp.to=e.target.value;});
@@ -1014,8 +1085,7 @@ function bindApp(){
     on('st_grams','input', e=>{S.st.grams=e.target.value; scheduleSave();});
     on('st_goldPrice','input', e=>{S.st.goldPrice=e.target.value; scheduleSave();});
     on('st_manualNisab','input', e=>{S.st.manualNisab=e.target.value; scheduleSave();});
-    on('st_hawlStart','change', e=>{ setHawlStart(e.target.value, false); });
-    on('st_hawlStart','input', e=>{ setHawlStart(e.target.value, true); });
+    bindDateCommit(document.getElementById('st_hawlStart'), commitHawlStart);
     on('refreshNow','click', ()=>refreshRates(true));
     on('exportCsv','click', exportCSV);
     on('exportBackup','click', exportBackup);
@@ -1024,7 +1094,7 @@ function bindApp(){
     on('wipe','click', async ()=>{
       if (!confirm('متأكد؟ هيتمسح كل اللي سجلته على حسابك.')) return;
       S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS};
-      S.editInc=S.editAst=S.editPay=null;
+      S.editSav=S.editProp=S.editPay=null;
       await saveNow(); render();
     });
   }
