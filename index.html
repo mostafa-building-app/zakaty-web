@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>زكاتي — حاسبة الزكاة ودفتر الحسابات</title>
+<meta name="description" content="سجّل دخلك ومدخراتك وممتلكاتك، واحسب زكاتك وتابع دفعاتك. حساب شخصي يحفظ بياناتك ويتزامن على كل أجهزتك.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+:root{
+  --bg:#f6f1ea; --card:#ffffff; --ink:#20242b; --sub:#6b7280; --line:#e8e0d4;
+  --gold:#b8860b; --gold-soft:#f7ead1; --green:#1a7f4b; --green-soft:#e3f3ea;
+  --red:#b3382c; --red-soft:#fbe9e7; --blue:#1d4ed8;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:"Segoe UI", Tahoma, "Noto Kufi Arabic", "Noto Sans Arabic", Arial, sans-serif;
+  line-height:1.7; -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:640px;margin:0 auto;padding:16px 14px 80px}
+header.top{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 4px 18px;
+}
+.brand{display:flex;align-items:center;gap:10px}
+.brand .moon{font-size:30px;line-height:1}
+.brand h1{font-size:24px;margin:0;font-weight:800}
+.brand .who{font-size:12px;color:var(--sub)}
+button{font-family:inherit;cursor:pointer}
+.btn{
+  border:none;border-radius:12px;padding:12px 18px;font-size:15px;font-weight:700;
+  background:var(--green);color:#fff;width:100%;
+}
+.btn:hover{filter:brightness(1.06)}
+.btn.ghost{background:transparent;color:var(--green);border:1.5px solid var(--green)}
+.btn.small{width:auto;padding:7px 14px;font-size:13px;border-radius:9px}
+.btn.danger{background:var(--red)}
+.btn:disabled{opacity:.55;cursor:default}
+.linkbtn{background:none;border:none;color:var(--blue);font-size:14px;text-decoration:underline;padding:4px}
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:16px;
+  padding:18px;margin:0 0 14px;box-shadow:0 1px 3px rgba(30,20,10,.05);
+}
+.card h2{font-size:17px;margin:0 0 12px;font-weight:800}
+.hint{font-size:12.5px;color:var(--sub);margin:6px 0 0}
+label{display:block;font-size:13.5px;font-weight:700;margin:12px 0 5px}
+input,select{
+  width:100%;padding:11px 12px;border:1.5px solid var(--line);border-radius:10px;
+  font-size:15px;font-family:inherit;background:#fff;color:var(--ink);
+}
+input:focus,select:focus{outline:2px solid var(--gold-soft);border-color:var(--gold)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.tabs button{
+  flex:1 1 auto;border:1.5px solid var(--line);background:#fff;border-radius:999px;
+  padding:8px 10px;font-size:13px;font-weight:700;color:var(--sub);
+}
+.tabs button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0}
+.fact{background:#faf7f1;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.fact .k{font-size:12px;color:var(--sub)}
+.fact .v{font-size:16px;font-weight:800;margin-top:2px}
+.fact.big{grid-column:1/-1;background:var(--green-soft);border-color:#bfe3cf}
+.fact.big .v{color:var(--green);font-size:22px}
+.entry{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:8px;
+  border-top:1px dashed var(--line);padding:10px 2px;
+}
+.entry:first-of-type{border-top:none}
+.entry .t{font-weight:700;font-size:14.5px}
+.entry .s{font-size:12px;color:var(--sub)}
+.callout{border-radius:12px;padding:12px 14px;font-size:13.5px;margin:10px 0}
+.callout.note{background:var(--gold-soft);border:1px solid #ecd9ae}
+.callout.warn{background:var(--red-soft);border:1px solid #f2c4bd}
+.callout.ok{background:var(--green-soft);border:1px solid #bfe3cf}
+.callout b{display:block;margin-bottom:2px}
+.banner{
+  position:sticky;top:0;z-index:5;background:#fff8e6;border-bottom:1px solid #ecd9ae;
+  font-size:12.5px;padding:8px 14px;text-align:center;color:#7a5b12;
+}
+.err{color:var(--red);font-size:13px;margin:8px 0;font-weight:600}
+.okmsg{color:var(--green);font-size:13px;margin:8px 0;font-weight:600}
+.ratebar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--sub);margin:0 2px 12px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #cbb;border-top-color:var(--gold);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.center{text-align:center}
+.foot{font-size:11.5px;color:var(--sub);text-align:center;margin-top:22px}
+.auth-hero{text-align:center;padding:26px 0 6px}
+.auth-hero .moon{font-size:56px}
+.auth-hero h1{font-size:30px;margin:6px 0 2px}
+.auth-hero p{color:var(--sub);font-size:14px;margin:4px 0 0}
+.switcher{display:flex;gap:6px;background:#efe8db;border-radius:12px;padding:4px;margin:14px 0}
+.switcher button{flex:1;border:none;border-radius:9px;padding:9px;font-size:14px;font-weight:700;background:transparent;color:var(--sub)}
+.switcher button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+/* ============================================================
+   زكاتي — نسخة الويب بحسابات
+   ============================================================ */
+const SUPABASE_URL = 'https://uniikkmsrfomywomukeh.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_8bgM1hqxBfwQDWlevZaO9g_GIH5oico';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* ---------- ثوابت ---------- */
+const CCY = [
+  { value:'EGP', label:'جنيه مصري', name:'جنيه' },
+  { value:'USD', label:'دولار', name:'دولار' },
+  { value:'SAR', label:'ريال سعودي', name:'ريال سعودي' },
+  { value:'EUR', label:'يورو', name:'يورو' },
+  { value:'GBP', label:'جنيه إسترليني', name:'إسترليني' },
+  { value:'AED', label:'درهم إماراتي', name:'درهم' },
+  { value:'KWD', label:'دينار كويتي', name:'دينار كويتي' },
+  { value:'QAR', label:'ريال قطري', name:'ريال قطري' },
+];
+const ccyName = c => (CCY.find(x=>x.value===c)||{}).name || c;
+const OZ = 31.1035;
+const RATE_URLS = [
+  'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',
+  'https://latest.currency-api.pages.dev/v1/currencies/usd.json',
+];
+const LIVE_FX = 'https://api.coinbase.com/v2/exchange-rates?currency=USD';
+const LIVE_GOLD = 'https://api.exchange.coinbase.com/products/PAXG-USD/ticker';
+const KINDS = [
+  { value:'cash',   label:'نقدي / حساب بنكي',        zakat:'yes' },
+  { value:'gold',   label:'ذهب (بالجرام، بسعر لحظي)', zakat:'yes' },
+  { value:'silver', label:'فضة / سبائك بالقيمة',      zakat:'yes' },
+  { value:'trade',  label:'بضاعة تجارة',              zakat:'yes' },
+  { value:'invest', label:'أسهم / استثمار',           zakat:'yes' },
+  { value:'owed',   label:'دين ليا مضمون',            zakat:'yes' },
+  { value:'home',   label:'سكن / عربية / أثاث للاستخدام', zakat:'no' },
+  { value:'debt',   label:'دين عليا مستحق',           zakat:'debt' },
+];
+const kindOf = v => KINDS.find(k=>k.value===v) || KINDS[0];
+const today = () => new Date().toISOString().slice(0,10);
+const num = s => {
+  const t = String(s==null?'':s)
+    .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٬,\s]/g,'').replace('٫','.');
+  const n = parseFloat(t);
+  return Number.isFinite(n) ? n : 0;
+};
+const fmt = n => Number(n||0).toLocaleString('ar-EG',{maximumFractionDigits:2});
+const dateAr = iso => {
+  const d = new Date((iso||'')+'T00:00:00');
+  if (isNaN(d.getTime())) return iso||'';
+  const g = d.toLocaleDateString('ar-EG',{day:'numeric',month:'long',year:'numeric'});
+  let h='';
+  try{ h = d.toLocaleDateString('ar-EG-u-ca-islamic-umalqura',{day:'numeric',month:'long',year:'numeric'}); }catch(e){}
+  return h ? g+' ('+h+')' : g;
+};
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- الحالة ---------- */
+const DEFAULT_SETTINGS = { base:'EGP', karat:'24', mode:'gold', goldPrice:'', grams:'85', manualNisab:'', hawlStart:'' };
+let S = {
+  session: null,
+  view: 'loading',           // loading | auth | app | recovery
+  authMode: 'login',         // login | signup
+  authBusy: false, authErr: '', authMsg: '',
+  tab: 'sum',
+  st: {...DEFAULT_SETTINGS},
+  incomes: [], assets: [], pays: [],
+  rates: { ts:0, date:'', usd:{} },
+  ratePhase: 'idle', rateMsg: '',
+  saveState: 'saved',        // saved | saving | error
+  fi: { date: today(), source:'', amount:'', ccy:'EGP', conv:true },
+  fa: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21' },
+  fp: { date: today(), to:'', amount:'', ccy:'EGP' },
+  formErr: '',
+  delConfirm: null,
+};
+let saveTimer = null;
+
+/* ---------- الأسعار ---------- */
+async function getJson(url){
+  const ctl = new AbortController();
+  const t = setTimeout(()=>ctl.abort(), 9000);
+  try{
+    const r = await fetch(url,{signal:ctl.signal, cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+async function fetchRates(){
+  const codes = CCY.map(x=>x.value);
+  const usd = { usd:1 };
+  let fx='', gold='', goldTs='', date='';
+  const [fxR, goldR] = await Promise.allSettled([getJson(LIVE_FX), getJson(LIVE_GOLD)]);
+  if (fxR.status==='fulfilled'){
+    const rt = (fxR.value && fxR.value.data && fxR.value.data.rates) || {};
+    for (const c of codes){ const v = Number(rt[c]); if (Number.isFinite(v)&&v>0) usd[c.toLowerCase()] = v; }
+    if (usd.egp){ fx='live'; date = new Date().toISOString().slice(0,10); }
+  }
+  if (goldR.status==='fulfilled'){
+    const p = Number(goldR.value && goldR.value.price);
+    if (Number.isFinite(p) && p>500){ usd.xau = 1/p; gold='live'; goldTs=String((goldR.value&&goldR.value.time)||''); }
+  }
+  if (!usd.egp || !usd.xau){
+    let ok=false;
+    for (const url of RATE_URLS){
+      try{
+        const j = await getJson(url);
+        const d = {};
+        for (const c of [...codes.map(x=>x.toLowerCase()),'xau']){ const v=Number(j&&j.usd&&j.usd[c]); if(Number.isFinite(v)&&v>0) d[c]=v; }
+        if (!d.egp || !d.xau) continue;
+        if (!fx){ for (const c of codes){ const k=c.toLowerCase(); if(d[k]) usd[k]=d[k]; } fx='daily'; date=String(j.date||''); }
+        if (!gold){ usd.xau=d.xau; gold='daily'; date = date || String(j.date||''); }
+        ok=true; break;
+      }catch(e){}
+    }
+    if (!ok && (!usd.egp || !usd.xau)) throw new Error('تعذر الاتصال');
+  }
+  return { ts:Date.now(), date, usd, fx, gold, goldTs };
+}
+let lastRateTry = 0;
+async function refreshRates(force){
+  if (!force && Date.now()-lastRateTry < 30000) return;
+  lastRateTry = Date.now();
+  S.ratePhase='loading'; S.rateMsg=''; render();
+  try{
+    S.rates = await fetchRates();
+    S.ratePhase='ok';
+    try{ localStorage.setItem('zakaty-rates', JSON.stringify(S.rates)); }catch(e){}
+  }catch(e){
+    S.ratePhase='err';
+    S.rateMsg = e instanceof Error ? e.message : 'تعذر الاتصال';
+  }
+  render();
+}
+
+/* ---------- الحسابات ---------- */
+const U = () => S.rates.usd || {};
+const hasRates = () => !!(U().egp && U().xau);
+function rateTo(from,to){
+  if (from===to) return 1;
+  const a=U()[String(from).toLowerCase()], b=U()[String(to).toLowerCase()];
+  return a&&b ? b/a : null;
+}
+const base = () => S.st.base || 'EGP';
+const cur = () => ccyName(base());
+function goldGram(karat){
+  const u=U();
+  if(!u.xau) return null;
+  const g = ((1/u.xau)/OZ) * (u[base().toLowerCase()]||0) * (karat/24);
+  return g || null;
+}
+function assetValue(a){
+  if (a.grams){ const g=goldGram(a.karat||24); return g==null?null:a.grams*g; }
+  const r = rateTo(a.ccy||base(), base());
+  return r==null?null:a.amount*r;
+}
+function incomeNow(i){
+  const c=i.ccy||base();
+  if (c===base()) return i.amount;
+  const r=rateTo(c,base());
+  if (r!=null) return i.amount*r;
+  return i.conv&&i.rate ? i.amount*i.rate : null;
+}
+function calc(){
+  const karatN = num(S.st.karat||'24')||24;
+  const liveGold = goldGram(karatN);
+  const usedLive = S.st.mode==='gold' && liveGold!=null;
+  const goldPriceUsed = usedLive ? liveGold : num(S.st.goldPrice);
+  const nisab = S.st.mode==='gold' ? goldPriceUsed*num(S.st.grams) : num(S.st.manualNisab);
+  const sumKind = z => S.assets.filter(a=>kindOf(a.kind).zakat===z).reduce((t,a)=>t+(assetValue(a)||0),0);
+  const zakatable = sumKind('yes'), debts = sumKind('debt'), exempt = sumKind('no');
+  const net = Math.max(0, zakatable-debts);
+  const hasNisab = nisab>0;
+  const reached = hasNisab && net>=nisab;
+  const due = reached ? Math.round(net*0.025*100)/100 : 0;
+  const yearPays = S.pays.filter(p=>!S.st.hawlStart || p.date>=S.st.hawlStart);
+  const paid = yearPays.reduce((s,p)=>s+p.amount,0);
+  const left = Math.max(0,due-paid), over=Math.max(0,paid-due);
+  const missing = S.assets.filter(a=>assetValue(a)==null).length;
+  const incSum = S.incomes.reduce((t,i)=>t+(incomeNow(i)||0),0);
+  const incSumMissing = S.incomes.filter(i=>incomeNow(i)==null).length;
+  let dueDate='';
+  if (S.st.hawlStart){
+    const d=new Date(S.st.hawlStart+'T00:00:00');
+    if(!isNaN(d.getTime())){ d.setDate(d.getDate()+354); dueDate=d.toISOString().slice(0,10); }
+  }
+  return { karatN, usedLive, goldPriceUsed, nisab, zakatable, debts, exempt, net, hasNisab, reached, due, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate };
+}
+
+/* ---------- التخزين السحابي ---------- */
+async function loadState(){
+  const { data, error } = await sb.from('user_state').select('data').eq('user_id', S.session.user.id).maybeSingle();
+  if (error){ console.error(error); return; }
+  if (data && data.data){
+    const d = data.data;
+    S.st = {...DEFAULT_SETTINGS, ...(d.settings||{})};
+    S.incomes = Array.isArray(d.incomes)?d.incomes:[];
+    S.assets = Array.isArray(d.assets)?d.assets:[];
+    S.pays = Array.isArray(d.pays)?d.pays:[];
+  }
+}
+function scheduleSave(){
+  if (!S.session) return;
+  S.saveState='saving'; renderSaveDot();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 700);
+}
+async function saveNow(){
+  if (!S.session) return;
+  const payload = { settings:S.st, incomes:S.incomes, assets:S.assets, pays:S.pays };
+  const { error } = await sb.from('user_state').upsert({ user_id:S.session.user.id, data:payload, updated_at:new Date().toISOString() });
+  S.saveState = error ? 'error' : 'saved';
+  if (error) console.error(error);
+  renderSaveDot();
+}
+function renderSaveDot(){
+  const el = document.getElementById('saveState');
+  if (!el) return;
+  el.textContent = S.saveState==='saving' ? 'جاري الحفظ…' : S.saveState==='error' ? 'تعذر الحفظ، هنحاول تاني مع أي تعديل' : 'محفوظ على حسابك';
+}
+
+/* ---------- الدخول ---------- */
+async function doLogin(ev){
+  ev.preventDefault();
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  S.authBusy=true; S.authErr=''; S.authMsg=''; render();
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  S.authBusy=false;
+  if (error){ S.authErr = arErr(error.message); render(); }
+}
+async function doSignup(ev){
+  ev.preventDefault();
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  if (password.length < 6){ S.authErr='كلمة السر لازم تكون ٦ حروف على الأقل.'; render(); return; }
+  S.authBusy=true; S.authErr=''; S.authMsg=''; render();
+  const { data, error } = await sb.auth.signUp({ email, password });
+  S.authBusy=false;
+  if (error){ S.authErr = arErr(error.message); render(); return; }
+  if (data && data.session){ /* دخل على طول */ }
+  else { S.authMsg='تم إنشاء حسابك. لو وصلك إيميل تأكيد، افتحه واضغط اللينك وبعدين سجّل دخول.'; S.authMode='login'; render(); }
+}
+async function doReset(ev){
+  ev.preventDefault();
+  const email = document.getElementById('email').value.trim();
+  if (!email){ S.authErr='اكتب إيميلك الأول في خانة الإيميل.'; render(); return; }
+  S.authBusy=true; render();
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  S.authBusy=false;
+  if (error){ S.authErr=arErr(error.message); } else { S.authMsg='بعتنا لينك إعادة تعيين كلمة السر على إيميلك.'; }
+  render();
+}
+async function doUpdatePassword(ev){
+  ev.preventDefault();
+  const p1 = document.getElementById('pw1').value, p2 = document.getElementById('pw2').value;
+  if (p1.length<6){ S.authErr='كلمة السر لازم تكون ٦ حروف على الأقل.'; render(); return; }
+  if (p1!==p2){ S.authErr='كلمتا السر مش متطابقتين.'; render(); return; }
+  S.authBusy=true; S.authErr=''; render();
+  const { error } = await sb.auth.updateUser({ password:p1 });
+  S.authBusy=false;
+  if (error){ S.authErr=arErr(error.message); render(); }
+  else { S.authMsg=''; S.view='app'; render(); }
+}
+function arErr(m){
+  m = String(m||'');
+  if (/Invalid login credentials/i.test(m)) return 'الإيميل أو كلمة السر غلط.';
+  if (/already registered|already been registered/i.test(m)) return 'الإيميل ده مسجل قبل كده. جرّب تسجيل الدخول.';
+  if (/rate limit/i.test(m)) return 'محاولات كتير بسرعة. استنى دقيقة وحاول تاني.';
+  if (/valid email/i.test(m)) return 'صيغة الإيميل مش صحيحة.';
+  return 'حصل خطأ: ' + m;
+}
+async function signOut(){
+  await saveNow();
+  await sb.auth.signOut();
+}
+
+/* ---------- العرض ---------- */
+function tabsBar(){
+  const tabs = [
+    ['sum','الملخص'],['inc','الدخل'],['ast','المدخرات والممتلكات'],['pay','دفعات الزكاة'],['set','الإعدادات']
+  ];
+  return '<div class="tabs">'+tabs.map(([v,l])=>'<button data-tab="'+v+'" class="'+(S.tab===v?'on':'')+'">'+l+'</button>').join('')+'</div>';
+}
+function rateStatusText(){
+  const stamp = S.rates.ts ? new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}) : '';
+  const srcTxt = 'العملات: '+(S.rates.fx==='live'?'حية (Coinbase)':'يومية')+' · الذهب: '+(S.rates.gold==='live'?'حي (PAXG من Coinbase)':'يومي');
+  if (S.ratePhase==='loading') return '<span class="spin"></span> جاري تحديث الأسعار…';
+  if (S.ratePhase==='err') return hasRates() ? 'ما قدرناش نحدّث ('+esc(S.rateMsg)+'). آخر أسعار محفوظة من '+esc(stamp)+'.' : 'ما قدرناش نجيب الأسعار ('+esc(S.rateMsg)+').';
+  return hasRates() ? 'الأسعار اتحدّثت '+esc(stamp)+'. '+srcTxt+(S.rates.fx==='daily'||S.rates.gold==='daily'?' (بيانات يوم '+esc(S.rates.date)+')':'') : 'لسه ما جبناش الأسعار';
+}
+function ccyOptions(sel){
+  return CCY.map(c=>'<option value="'+c.value+'"'+(c.value===sel?' selected':'')+'>'+c.label+'</option>').join('');
+}
+function viewSummary(){
+  const c = calc();
+  let h = '<div class="card"><h2>الزكاة</h2>';
+  h += '<label>عملة عرض الملخص</label><select id="baseSel">'+ccyOptions(base())+'</select>';
+  h += '<p class="hint">كل الأرقام في الملخص بـ'+cur()+'، ومحوّلة بأسعار الصرف الحالية.</p>';
+  h += '<div class="facts">'
+    + fact('مال خاضع للزكاة', fmt(c.zakatable)+' '+cur())
+    + fact('ديون مستحقة عليك', fmt(c.debts)+' '+cur())
+    + fact('الصافي الخاضع', fmt(c.net)+' '+cur())
+    + fact('النصاب', c.hasNisab ? fmt(c.nisab)+' '+cur() : 'لسه ما حددتوش')
+    + (S.st.mode==='gold'&&c.hasNisab ? fact('سعر جرام الذهب عيار '+fmt(c.karatN)+(c.usedLive?' (لحظي)':' (احتياطي يدوي)'), fmt(c.goldPriceUsed)+' '+cur()) : '')
+    + fact('المدفوع', fmt(c.paid)+' '+cur())
+    + fact(c.over>0?'زيادة عن المستحق':'المتبقي', fmt(c.over>0?c.over:c.left)+' '+cur())
+    + factBig('الزكاة المستحقة', fmt(c.due)+' '+cur())
+    + '</div>';
+  if (!c.hasNisab) h += '<div class="callout warn"><b>حدّد النصاب الأول</b>التطبيق بيجيب سعر الذهب تلقائيًا. لو الإنترنت واقع، ادخل سعر الجرام احتياطي في الإعدادات.</div>';
+  else if (!c.reached) h += '<div class="callout note"><b>مالك ما بلغش النصاب</b>الصافي الخاضع أقل من النصاب، فمفيش زكاة مستحقة حاليًا.</div>';
+  else if (!S.st.hawlStart) h += '<div class="callout warn"><b>حدّد بداية الحول</b>اكتب في الإعدادات تاريخ ما المال بلغ النصاب، عشان تعرف ميعاد الزكاة.</div>';
+  if (c.reached && c.dueDate) h += '<p class="hint">ميعاد الزكاة التقريبي بعد سنة هجرية (٣٥٤ يوم): '+dateAr(c.dueDate)+'.</p>';
+  h += '</div>';
+  h += '<div class="card"><h2>صورة عامة</h2><div class="facts">'
+    + fact('إجمالي الدخل المسجل (بسعر اليوم)', fmt(c.incSum)+' '+cur())
+    + (c.incSumMissing>0?fact('دخل سعر عملته مش متاح', fmt(c.incSumMissing)):'')
+    + fact('ممتلكات غير خاضعة', fmt(c.exempt)+' '+cur())
+    + (c.missing>0?fact('بنود سعرها مش متاح', fmt(c.missing)):'')
+    + fact('عدد الدفعات', fmt(c.yearPays.length))
+    + '</div></div>';
+  return h;
+}
+const fact = (k,v)=>'<div class="fact"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';
+const factBig = (k,v)=>'<div class="fact big"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';
+
+function viewIncome(){
+  const c = calc();
+  let h = '<div class="card"><h2>سجّل دخل جديد</h2>';
+  h += '<label>التاريخ</label><input type="date" id="fi_date" value="'+esc(S.fi.date)+'">';
+  h += '<label>المصدر (مرتب، مشروع…)</label><input id="fi_source" value="'+esc(S.fi.source)+'" placeholder="مثال: مرتب ديسمبر">';
+  h += '<label>عملة الدخل</label><select id="fi_ccy">'+ccyOptions(S.fi.ccy)+'</select>';
+  h += '<label>المبلغ ('+ccyName(S.fi.ccy)+')</label><input inputmode="decimal" id="fi_amount" value="'+esc(S.fi.amount)+'">';
+  if (S.fi.ccy!==base()){
+    h += '<label>التحويل لـ'+cur()+'</label><select id="fi_conv">'
+      + '<option value="yes"'+(S.fi.conv?' selected':'')+'>حوّله لـ'+cur()+' بسعر اليوم</option>'
+      + '<option value="no"'+(S.fi.conv?'':' selected')+'>سيبه بعملته</option></select>';
+    const r = rateTo(S.fi.ccy, base());
+    if (S.fi.conv && r!=null && num(S.fi.amount)>0)
+      h += '<p class="hint">'+fmt(num(S.fi.amount))+' '+ccyName(S.fi.ccy)+' ≈ '+fmt(num(S.fi.amount)*r)+' '+cur()+' (السعر وقت التسجيل هيتثبت)</p>';
+  }
+  if (S.formErr) h += '<div class="callout warn"><b>مش قادر أحوّل</b>'+esc(S.formErr)+'</div>';
+  h += '<div style="margin-top:12px"><button class="btn" id="addIncome">إضافة الدخل</button></div>';
+  h += '<p class="hint">الدخل نفسه مش بتتحسب عليه زكاة. اللي بيتحسب هو اللي فاضل منه كمدخرات، سجّله في قسم المدخرات.</p></div>';
+  h += '<div class="card"><h2>سجل الدخل ('+fmt(S.incomes.length)+')</h2>';
+  if (!S.incomes.length) h += '<p class="hint">لسه مفيش دخل مسجل.</p>';
+  else {
+    const incBase = S.incomes.reduce((t,i)=>{const c=i.ccy||base(); return t+(c===base()?i.amount:(i.conv&&i.rate?i.amount*i.rate:0));},0);
+    const kept = {};
+    S.incomes.forEach(i=>{const cc=i.ccy||base(); if(cc!==base()&&!(i.conv&&i.rate)) kept[cc]=(kept[cc]||0)+i.amount;});
+    const keptText = Object.entries(kept).map(([k,v])=>fmt(v)+' '+ccyName(k)).join(' + ');
+    h += '<div class="facts">'+fact('الإجمالي', fmt(incBase)+' '+cur()+(keptText?' + '+keptText:''))+'</div>';
+    h += S.incomes.map(i=>'<div class="entry"><div><div class="t">'+esc(i.source)+': '+fmt(i.amount)+' '+ccyName(i.ccy||base())+(i.conv&&i.rate?' ≈ '+fmt(i.amount*i.rate)+' '+cur():'')+'</div>'
+      + '<div class="s">'+dateAr(i.date)+(i.ccy&&i.ccy!==base()?(i.conv?' · اتحوّل بسعر وقت التسجيل':' · بعملته الأصلية'):'')+'</div></div>'
+      + delBtn('inc', i.id) + '</div>').join('');
+  }
+  h += '</div>';
+  return h;
+}
+function viewAssets(){
+  let h = '<div class="card"><h2>أضف مدخرات أو ممتلكات</h2>';
+  h += '<label>النوع</label><select id="fa_kind">'+KINDS.map(k=>'<option value="'+k.value+'"'+(k.value===S.fa.kind?' selected':'')+'>'+k.label+'</option>').join('')+'</select>';
+  h += '<label>الاسم (اختياري)</label><input id="fa_name" value="'+esc(S.fa.name)+'">';
+  if (S.fa.kind==='gold'){
+    h += '<label>العيار</label><select id="fa_karat">'
+      + ['24','21','18'].map(k=>'<option value="'+k+'"'+(k===S.fa.karat?' selected':'')+'>عيار '+k+'</option>').join('')+'</select>';
+    h += '<label>الوزن بالجرام</label><input inputmode="decimal" id="fa_grams" value="'+esc(S.fa.grams)+'">';
+  } else {
+    h += '<label>العملة</label><select id="fa_ccy">'+ccyOptions(S.fa.ccy)+'</select>';
+    h += '<label>القيمة ('+ccyName(S.fa.ccy)+')</label><input inputmode="decimal" id="fa_amount" value="'+esc(S.fa.amount)+'">';
+  }
+  h += '<div style="margin-top:12px"><button class="btn" id="addAsset">إضافة</button></div>';
+  h += '<p class="hint">الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار. الديون المستحقة عليك بتتخصم من المال الخاضع.</p></div>';
+  h += '<div class="card"><h2>القائمة ('+fmt(S.assets.length)+')</h2>';
+  if (!S.assets.length) h += '<p class="hint">لسه مفيش حاجة مسجلة.</p>';
+  else h += S.assets.map((a,idx)=>{
+    const v = assetValue(a);
+    return '<div class="entry"><div><div class="t">'+fmt(idx+1)+'. '+esc(a.name)+': '+(v==null?'السعر مش متاح':fmt(v)+' '+cur())+'</div>'
+      + '<div class="s">'+(a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
+      + ' · '+kindOf(a.kind).label+' · '+(kindOf(a.kind).zakat==='yes'?'خاضع للزكاة':kindOf(a.kind).zakat==='debt'?'بيتخصم':'غير خاضع')+'</div></div>'
+      + delBtn('ast', a.id) + '</div>';
+  }).join('');
+  h += '</div>';
+  return h;
+}
+function viewPays(){
+  const c = calc();
+  let h = '<div class="card"><h2>الزكاة وما دفعته منها</h2><div class="facts">'
+    + fact('المستحقة', fmt(c.due)+' '+cur())
+    + fact('المدفوع', fmt(c.paid)+' '+cur())
+    + fact(c.over>0?'زيادة':'المتبقي', fmt(c.over>0?c.over:c.left)+' '+cur())
+    + '</div>';
+  if (S.st.hawlStart) h += '<p class="hint">الدفعات المحسوبة هي اللي بتاريخ '+dateAr(S.st.hawlStart)+' أو بعده.</p>';
+  h += '</div>';
+  h += '<div class="card"><h2>سجّل دفعة</h2>';
+  h += '<label>التاريخ</label><input type="date" id="fp_date" value="'+esc(S.fp.date)+'">';
+  h += '<label>لمن / ملاحظة</label><input id="fp_to" value="'+esc(S.fp.to)+'">';
+  h += '<label>العملة</label><select id="fp_ccy">'+ccyOptions(S.fp.ccy||base())+'</select>';
+  h += '<label>المبلغ ('+ccyName(S.fp.ccy||base())+')</label><input inputmode="decimal" id="fp_amount" value="'+esc(S.fp.amount)+'">';
+  h += '<div style="margin-top:12px"><button class="btn" id="addPay">تسجيل الدفعة</button></div></div>';
+  h += '<div class="card"><h2>سجل الدفعات ('+fmt(S.pays.length)+')</h2>';
+  if (!S.pays.length) h += '<p class="hint">لسه ما سجلتش دفعات.</p>';
+  else h += S.pays.map(p=>'<div class="entry"><div><div class="t">'+esc(p.to)+': '+fmt(p.amount)+' '+ccyName(p.ccy||base())+'</div>'
+    + '<div class="s">'+dateAr(p.date)+'</div></div>'+delBtn('pay',p.id)+'</div>').join('');
+  h += '</div>';
+  return h;
+}
+function viewSettings(){
+  const c = calc();
+  let h = '<div class="card"><h2>الإعدادات</h2>';
+  h += '<label>عملة العرض والحساب</label><select id="st_base">'+ccyOptions(base())+'</select>';
+  h += '<label>طريقة تحديد النصاب</label><select id="st_mode">'
+    + '<option value="gold"'+(S.st.mode==='gold'?' selected':'')+'>من سعر الذهب اللحظي</option>'
+    + '<option value="manual"'+(S.st.mode==='manual'?' selected':'')+'>أدخله بنفسي</option></select>';
+  if (S.st.mode==='gold'){
+    h += '<label>عيار الذهب للنصاب</label><select id="st_karat">'
+      + '<option value="24"'+(S.st.karat==='24'?' selected':'')+'>عيار ٢٤</option>'
+      + '<option value="21"'+(S.st.karat==='21'?' selected':'')+'>عيار ٢١</option></select>';
+    h += '<label>عدد جرامات النصاب</label><input inputmode="decimal" id="st_grams" value="'+esc(S.st.grams)+'">';
+    h += '<label>سعر جرام احتياطي ('+cur()+') لو الأسعار اللحظية مش متاحة</label><input inputmode="decimal" id="st_goldPrice" value="'+esc(S.st.goldPrice)+'">';
+    h += '<p class="hint">الشائع ٨٥ جرام ذهب عيار ٢٤ (أو ما يعادله). السعر بيتجاب تلقائيًا، والرقم اليدوي بيتستخدم بس لو الاتصال فشل.</p>';
+  } else {
+    h += '<label>النصاب ('+cur()+')</label><input inputmode="decimal" id="st_manualNisab" value="'+esc(S.st.manualNisab)+'">';
+  }
+  h += '<div class="facts">'+fact('النصاب الحالي', c.hasNisab?fmt(c.nisab)+' '+cur():'غير محدد')+'</div>';
+  h += '<label>تاريخ بلوغ المال النصاب</label><input type="date" id="st_hawlStart" value="'+esc(S.st.hawlStart)+'">';
+  h += '<p class="hint">بعد ٣٥٤ يوم من التاريخ ده (سنة هجرية) تجب الزكاة.</p>';
+  h += '<div style="margin-top:12px"><button class="btn ghost" id="refreshNow">تحديث الأسعار الآن</button></div>';
+  h += '<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">'
+    + '<button class="btn danger" id="wipe">مسح كل بياناتي من الحساب</button></div>';
+  h += '</div>';
+  return h;
+}
+function delBtn(kind, id){
+  const key = kind+':'+id;
+  if (S.delConfirm===key) return '<button class="btn danger small" data-delgo="'+key+'">تأكيد الحذف</button>';
+  return '<button class="btn ghost small" data-delask="'+key+'">حذف</button>';
+}
+
+function render(){
+  const app = document.getElementById('app');
+  if (S.view==='loading'){
+    app.innerHTML = '<div class="wrap center" style="padding-top:120px"><div class="spin" style="width:26px;height:26px"></div></div>';
+    return;
+  }
+  if (S.view==='recovery'){
+    app.innerHTML = '<div class="wrap"><div class="auth-hero"><div class="moon">🌙</div><h1>زكاتي</h1></div>'
+      + '<div class="card"><h2>كلمة سر جديدة</h2><form id="pwForm">'
+      + '<label>كلمة السر الجديدة</label><input type="password" id="pw1" autocomplete="new-password">'
+      + '<label>تأكيد كلمة السر</label><input type="password" id="pw2" autocomplete="new-password">'
+      + (S.authErr?'<div class="err">'+esc(S.authErr)+'</div>':'')
+      + '<div style="margin-top:14px"><button class="btn" type="submit" '+(S.authBusy?'disabled':'')+'>حفظ كلمة السر</button></div>'
+      + '</form></div></div>';
+    document.getElementById('pwForm').addEventListener('submit', doUpdatePassword);
+    return;
+  }
+  if (S.view==='auth'){
+    const isLogin = S.authMode==='login';
+    app.innerHTML = '<div class="wrap">'
+      + '<div class="auth-hero"><div class="moon">🌙</div><h1>زكاتي</h1>'
+      + '<p>سجّل دخلك ومدخراتك وممتلكاتك، واحسب زكاتك وتابع دفعاتك — بياناتك محفوظة على حسابك ومتزامنة على كل أجهزتك.</p></div>'
+      + '<div class="card">'
+      + '<div class="switcher"><button id="swLogin" class="'+(isLogin?'on':'')+'">تسجيل الدخول</button><button id="swSignup" class="'+(isLogin?'':'on')+'">حساب جديد</button></div>'
+      + '<form id="authForm">'
+      + '<label>الإيميل</label><input type="email" id="email" required autocomplete="email" dir="ltr" style="text-align:left">'
+      + '<label>كلمة السر</label><input type="password" id="password" required autocomplete="'+(isLogin?'current-password':'new-password')+'">'
+      + (S.authErr?'<div class="err">'+esc(S.authErr)+'</div>':'')
+      + (S.authMsg?'<div class="okmsg">'+esc(S.authMsg)+'</div>':'')
+      + '<div style="margin-top:14px"><button class="btn" type="submit" '+(S.authBusy?'disabled':'')+'>'+(S.authBusy?'لحظة…':(isLogin?'دخول':'إنشاء الحساب'))+'</button></div>'
+      + '</form>'
+      + (isLogin?'<div class="center" style="margin-top:8px"><button class="linkbtn" id="forgot">نسيت كلمة السر؟</button></div>':'<p class="hint center">بإنشائك حسابًا بتوافق إن التطبيق أداة مساعدة للأفراد، ومش فتوى.</p>')
+      + '</div>'
+      + '<div class="card"><h2>إزاي بيحسب؟</h2><p class="hint" style="font-size:13.5px">الزكاة ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك) بعد ما يبلغ النصاب (٨٥ جرام ذهب تقريبًا) ويعدّي عليه حول هجري. أسعار العملات والذهب بتتجاب لحظيًا من مصادر عامة وهي مرجعية مش سعر بنك أو صايغ.</p></div>'
+      + '<p class="foot">زكاتي · أداة توعوية للأفراد، وليست فتوى. لحالتك الخاصة راجع عالمًا أو دار الإفتاء.</p>'
+      + '</div>';
+    document.getElementById('swLogin').addEventListener('click', ()=>{S.authMode='login';S.authErr='';S.authMsg='';render();});
+    document.getElementById('swSignup').addEventListener('click', ()=>{S.authMode='signup';S.authErr='';S.authMsg='';render();});
+    document.getElementById('authForm').addEventListener('submit', isLogin?doLogin:doSignup);
+    const fg = document.getElementById('forgot');
+    if (fg) fg.addEventListener('click', doReset);
+    return;
+  }
+  // view === 'app'
+  const c = calc();
+  let body = '';
+  if (S.tab==='sum') body = viewSummary();
+  else if (S.tab==='inc') body = viewIncome();
+  else if (S.tab==='ast') body = viewAssets();
+  else if (S.tab==='pay') body = viewPays();
+  else body = viewSettings();
+  app.innerHTML = '<div class="wrap">'
+    + '<header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">'+esc(S.session.user.email)+' · <span id="saveState"></span></div></div></div>'
+    + '<button class="btn ghost small" id="signout">خروج</button></header>'
+    + '<div style="margin-bottom:6px;font-size:15px;font-weight:800">'+(c.reached?('الزكاة المستحقة: '+fmt(c.due)+' '+cur()):'سجّل دخلك ومدخراتك واعرف زكاتك')+'</div>'
+    + '<div class="ratebar"><span>'+rateStatusText()+'</span><button class="linkbtn" id="refreshBtn">تحديث الأسعار</button></div>'
+    + tabsBar()
+    + body
+    + '<div class="callout note"><b>ملاحظات</b>بياناتك محفوظة على حسابك ومتزامنة بين أجهزتك. أسعار العملات والذهب من مصادر عامة مرجعية، مش سعر بنك أو صايغ. الحساب أداة مساعدة، ولو عندك حالة خاصة (دين، تجارة، ذهب استخدام) راجع عالمًا أو دار الإفتاء.</div>'
+    + '<p class="foot">الزكاة = ٢٫٥٪ من الصافي الخاضع بعد بلوغ النصاب ومرور حول هجري.</p>'
+    + '</div>';
+  bindApp();
+  renderSaveDot();
+}
+
+function bindApp(){
+  document.getElementById('signout').addEventListener('click', signOut);
+  document.getElementById('refreshBtn').addEventListener('click', ()=>refreshRates(true));
+  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click', ()=>{ S.tab=b.getAttribute('data-tab'); render(); }));
+  document.querySelectorAll('[data-delask]').forEach(b=>b.addEventListener('click', ()=>{ S.delConfirm=b.getAttribute('data-delask'); render(); }));
+  document.querySelectorAll('[data-delgo]').forEach(b=>b.addEventListener('click', ()=>{
+    const [kind,id] = b.getAttribute('data-delgo').split(':');
+    if (kind==='inc') S.incomes = S.incomes.filter(x=>String(x.id)!==id);
+    if (kind==='ast') S.assets = S.assets.filter(x=>String(x.id)!==id);
+    if (kind==='pay') S.pays = S.pays.filter(x=>String(x.id)!==id);
+    S.delConfirm=null; render(); scheduleSave();
+  }));
+  const on = (id, ev, fn) => { const el=document.getElementById(id); if(el) el.addEventListener(ev, fn); };
+
+  if (S.tab==='sum'){
+    on('baseSel','change', e=>{ S.st.base=e.target.value; render(); scheduleSave(); });
+  }
+  if (S.tab==='inc'){
+    on('fi_date','change', e=>{S.fi.date=e.target.value;});
+    on('fi_source','input', e=>{S.fi.source=e.target.value;});
+    on('fi_ccy','change', e=>{S.fi.ccy=e.target.value; render();});
+    on('fi_amount','input', e=>{S.fi.amount=e.target.value;});
+    on('fi_conv','change', e=>{S.fi.conv = e.target.value==='yes'; render();});
+    on('addIncome','click', ()=>{
+      const a=num(S.fi.amount); if(a<=0) return;
+      let rate;
+      if (S.fi.ccy!==base() && S.fi.conv){
+        const r=rateTo(S.fi.ccy,base());
+        if (r==null){ S.formErr='سعر العملة مش متاح دلوقتي. اضغط تحديث الأسعار أو سيب المبلغ بعملته الأصلية.'; render(); return; }
+        rate=r;
+      }
+      S.formErr='';
+      S.incomes = [{ id:uid(), date:S.fi.date||today(), source:(S.fi.source||'').trim()||'دخل', amount:a, ccy:S.fi.ccy, conv:S.fi.ccy!==base()&&S.fi.conv, rate }, ...S.incomes];
+      S.fi.source=''; S.fi.amount='';
+      render(); scheduleSave();
+    });
+  }
+  if (S.tab==='ast'){
+    on('fa_kind','change', e=>{S.fa.kind=e.target.value; render();});
+    on('fa_name','input', e=>{S.fa.name=e.target.value;});
+    on('fa_karat','change', e=>{S.fa.karat=e.target.value;});
+    on('fa_grams','input', e=>{S.fa.grams=e.target.value;});
+    on('fa_ccy','change', e=>{S.fa.ccy=e.target.value;});
+    on('fa_amount','input', e=>{S.fa.amount=e.target.value;});
+    on('addAsset','click', ()=>{
+      if (S.fa.kind==='gold'){
+        const g=num(S.fa.grams); if(g<=0) return;
+        S.assets = [...S.assets, { id:uid(), kind:'gold', name:(S.fa.name||'').trim()||('ذهب عيار '+S.fa.karat), amount:0, grams:g, karat:num(S.fa.karat)||21 }];
+        S.fa.name=''; S.fa.grams='';
+      } else {
+        const a=num(S.fa.amount); if(a<=0) return;
+        S.assets = [...S.assets, { id:uid(), kind:S.fa.kind, name:(S.fa.name||'').trim()||kindOf(S.fa.kind).label, amount:a, ccy:S.fa.ccy }];
+        S.fa.name=''; S.fa.amount='';
+      }
+      render(); scheduleSave();
+    });
+  }
+  if (S.tab==='pay'){
+    on('fp_date','change', e=>{S.fp.date=e.target.value;});
+    on('fp_to','input', e=>{S.fp.to=e.target.value;});
+    on('fp_ccy','change', e=>{S.fp.ccy=e.target.value; render();});
+    on('fp_amount','input', e=>{S.fp.amount=e.target.value;});
+    on('addPay','click', ()=>{
+      const a=num(S.fp.amount); if(a<=0) return;
+      const c=S.fp.ccy||base();
+      let amount=a, ccy=c, rate;
+      if (c!==base()){
+        const r=rateTo(c,base());
+        if (r!=null){ amount=Math.round(a*r*100)/100; ccy=base(); rate=r; }
+      }
+      S.pays = [{ id:uid(), date:S.fp.date||today(), to:(S.fp.to||'').trim()||'زكاة', amount, ccy }, ...S.pays];
+      S.fp.to=''; S.fp.amount='';
+      render(); scheduleSave();
+    });
+  }
+  if (S.tab==='set'){
+    on('st_base','change', e=>{S.st.base=e.target.value; render(); scheduleSave();});
+    on('st_mode','change', e=>{S.st.mode=e.target.value; render(); scheduleSave();});
+    on('st_karat','change', e=>{S.st.karat=e.target.value; render(); scheduleSave();});
+    on('st_grams','input', e=>{S.st.grams=e.target.value; scheduleSave();});
+    on('st_goldPrice','input', e=>{S.st.goldPrice=e.target.value; scheduleSave();});
+    on('st_manualNisab','input', e=>{S.st.manualNisab=e.target.value; render(); scheduleSave();});
+    on('st_hawlStart','change', e=>{S.st.hawlStart=e.target.value; render(); scheduleSave();});
+    on('refreshNow','click', ()=>refreshRates(true));
+    on('wipe','click', async ()=>{
+      if (!confirm('متأكد؟ هيتمسح كل اللي سجلته على حسابك.')) return;
+      S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS};
+      await saveNow(); render();
+    });
+  }
+}
+
+/* ---------- الإقلاع ---------- */
+async function boot(){
+  try{ const cached = localStorage.getItem('zakaty-rates'); if (cached){ const r=JSON.parse(cached); if (r&&r.usd) S.rates=r; } }catch(e){}
+  const isRecovery = /type=recovery/.test(location.hash||'');
+  const { data:{ session } } = await sb.auth.getSession();
+  S.session = session;
+  if (isRecovery && session){ S.view='recovery'; }
+  else if (session){ S.view='app'; await loadState(); }
+  else { S.view='auth'; }
+  render();
+  if (S.session) refreshRates(false);
+  sb.auth.onAuthStateChange(async (event, session) => {
+    if (event==='PASSWORD_RECOVERY'){ S.session=session; S.view='recovery'; render(); return; }
+    const had = !!S.session, has = !!session;
+    S.session = session;
+    if (!had && has){ S.view='app'; render(); await loadState(); render(); refreshRates(false); }
+    else if (had && !has){ S.view='auth'; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; render(); }
+  });
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && S.session) refreshRates(false); });
+  setInterval(()=>{ if(document.visibilityState==='visible' && S.session){ lastRateTry=0; refreshRates(false); } }, 60000);
+}
+boot();
+</script>
+</body>
+</html>
