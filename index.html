@@ -116,7 +116,7 @@ input:focus,select:focus{outline:2px solid var(--gold-soft);border-color:var(--g
 </style>
 </head>
 <body>
-<div id="app"></div>
+<div id="app"><div class="wrap"><header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">حاسبة الزكاة ودفتر الحسابات</div></div></div></header><div class="skel" style="height:22px;width:70%;margin:6px 0 14px"></div><div class="skel" style="height:150px;margin-bottom:14px"></div><div class="skel" style="height:110px;margin-bottom:14px"></div><div class="skel" style="height:110px"></div><p class="hint center" style="margin-top:16px"><span class="spin"></span> جاري تحميل بياناتك…</p></div></div>
 <script>
 /* ============================================================
    زكاتي — نسخة الويب بحسابات
@@ -175,6 +175,8 @@ const dateAr = iso => {
 };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// قيمة الحقل الحية من الـ DOM كاحتياطي لحالة سباق (إعادة رسم بين الكتابة والضغطة)
+const domVal = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 
 /* ---------- الحالة ---------- */
 const DEFAULT_SETTINGS = { base:'EGP', karat:'24', mode:'gold', goldPrice:'', grams:'85', manualNisab:'', hawlStart:'' };
@@ -284,6 +286,48 @@ function incomeNow(i){
   if (r!=null) return i.amount*r;
   return i.conv&&i.rate ? i.amount*i.rate : null;
 }
+/* ---------- تاريخ استحقاق الحول (الذكرى السنوية الهجرية) ---------- */
+// الحول سنة هجرية كاملة: تاريخ الاستحقاق هو نفس اليوم والشهر الهجريين بعد سنة،
+// وليس عددًا ثابتًا من الأيام الميلادية (السنة الهجرية 354 أو 355 يومًا).
+// نستخدم تقويم أم القرى نفسه الذي يعرضه التطبيق، فيتطابق التاريخ المعروض مع
+// التاريخ الهجري لتاريخ بلوغ النصاب.
+function hijriPartsUTC(d){
+  const p = {};
+  new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { timeZone:'UTC', year:'numeric', month:'numeric', day:'numeric' }).formatToParts(d).forEach(x=>{ p[x.type]=+x.value; });
+  return { y:p.year, m:p.month, d:p.day };
+}
+function gregFromHijriUTC(hy, hm, hd, loMs, hiMs){
+  const cmpMs = ms => { const h = hijriPartsUTC(new Date(ms)); return h.y<hy?-1:h.y>hy?1:h.m<hm?-1:h.m>hm?1:h.d<hd?-1:h.d>hd?1:0; };
+  let lo = loMs, hi = hiMs;
+  while (lo <= hi){
+    const mid = lo + Math.floor((hi-lo)/2/86400000)*86400000;
+    const c = cmpMs(mid);
+    if (c===0) return mid;
+    if (c<0) lo = mid + 86400000; else hi = mid - 86400000;
+  }
+  return null;
+}
+function hawlDueDate(v){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v||''));
+  if (!m) return '';
+  try{
+    const start = Date.UTC(+m[1], +m[2]-1, +m[3]);
+    const h = hijriPartsUTC(new Date(start));
+    if (!h.y || !h.m || !h.d) throw new Error('no hijri');
+    // الذكرى السنوية بعد 354 أو 355 يومًا؛ ولو كان اليوم 30 في شهر هجري
+    // صار 29 يومًا في السنة التالية، نأخذ آخر يوم موجود في الشهر.
+    let t = gregFromHijriUTC(h.y+1, h.m, h.d, start + 340*86400000, start + 360*86400000);
+    if (t == null && h.d > 29){
+      t = gregFromHijriUTC(h.y+1, h.m, 29, start + 340*86400000, start + 360*86400000);
+    }
+    if (t != null) return new Date(t).toISOString().slice(0,10);
+  }catch(e){}
+  // احتياطي لو التقويم الهجري غير متاح في المتصفح: 354 يومًا.
+  const d = new Date(v+'T00:00:00');
+  if (isNaN(d.getTime())) return '';
+  d.setDate(d.getDate()+354);
+  return d.toISOString().slice(0,10);
+}
 function calc(){
   const karatN = num(S.st.karat||'24')||24;
   const liveGold = goldGram(karatN);
@@ -296,11 +340,7 @@ function calc(){
   const hasNisab = nisab>0;
   const reached = hasNisab && net>=nisab;
   const dueProjected = reached ? Math.round(net*0.025*100)/100 : 0;
-  let dueDate='';
-  if (S.st.hawlStart){
-    const d=new Date(S.st.hawlStart+'T00:00:00');
-    if(!isNaN(d.getTime())){ d.setDate(d.getDate()+354); dueDate=d.toISOString().slice(0,10); }
-  }
+  const dueDate = hawlDueDate(S.st.hawlStart);
   // حالة الحول: none = لم يحدد تاريخ بلوغ النصاب، pending = الحول لم يكتمل بعد، due = اكتمل الحول فتجب الزكاة
   let hawlState = 'none';
   if (reached){
@@ -355,13 +395,22 @@ function renderSaveDot(){
 // إعادة بناء الصفحة بالكامل أثناء الكتابة في حقل بتضيّع ما يُكتب (مشكلة حقل تاريخ الحول
 // واسم الذهب). لو التركيز داخل حقل إدخال، نأجّل إعادة الرسم لحد ما يخرج من الحقل.
 let renderDeferred = false;
+let pointerDown = false;
+// لا نعيد بناء الصفحة أثناء ضغطة زر أو رابط: إعادة البناء بين mousedown و click
+// تدمّر العنصر المضغوط وتضيّع الضغطة (فالحفظ يحتاج ضغطة ثانية). نؤجّل إعادة
+// الرسم لحد ما تنتهي الضغطة.
+document.addEventListener('pointerdown', ()=>{ pointerDown = true; }, true);
+document.addEventListener('pointerup', ()=>{ pointerDown = false; setTimeout(flushDeferredRender, 0); }, true);
+document.addEventListener('pointercancel', ()=>{ pointerDown = false; setTimeout(flushDeferredRender, 0); }, true);
 function safeRender(){
+  if (pointerDown){ renderDeferred = true; return; }
   const ae = document.activeElement;
   if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)){ renderDeferred = true; return; }
   render();
 }
 function flushDeferredRender(){
   if (!renderDeferred) return;
+  if (pointerDown) return;
   const ae = document.activeElement;
   if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
   renderDeferred = false; render();
@@ -373,7 +422,7 @@ function hawlInfoHtml(){
   if (!S.st.hawlStart) return '<p class="hint">لسه ما حددتش تاريخ بلوغ النصاب — الزكاة المعروضة متوقعة وليست مستحقة حتى تحدده ويمر حول هجري.</p>';
   const c = calc();
   let h = '<p class="hint">التاريخ المحفوظ: '+dateAr(S.st.hawlStart);
-  if (c.dueDate) h += '<br>ميعاد الزكاة بعد سنة هجرية (٣٥٤ يوم): '+dateAr(c.dueDate);
+  if (c.dueDate) h += '<br>ميعاد الزكاة بعد سنة هجرية كاملة: '+dateAr(c.dueDate);
   return h + '</p>';
 }
 function updateHawlInfo(){
@@ -384,12 +433,22 @@ function setHawlStart(v, fromTyping){
   v = String(v||'').trim();
   if (!v){
     if (fromTyping) return; // المستخدم لسه بيكتب تاريخًا جزئيًا، ما تمسحش القيمة المحفوظة
-    S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); scheduleSave(); return;
+    S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); scheduleSave(); render(); return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)){
+    // صيغة غير مكتملة (مثل "2026-11" أثناء الكتابة، والمتصفح قد يفسّرها
+    // كتاريخ صحيح): لا تغيّر القيمة المحفوظة
+    if (fromTyping) return;
+    S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح (يوم/شهر/سنة) أو اختره من التقويم.'; updateHawlInfo(); return;
   }
   const d = new Date(v+'T00:00:00');
   if (isNaN(d.getTime())){ S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح (يوم/شهر/سنة) أو اختره من التقويم.'; updateHawlInfo(); return; }
   if (d > new Date()){ S.hawlErr='تاريخ بلوغ النصاب لازم يكون في الماضي، مش في المستقبل.'; updateHawlInfo(); return; }
   S.st.hawlStart = v; S.hawlErr=''; updateHawlInfo(); scheduleSave();
+  // القيمة اكتملت والتاريخ محفوظ: حدّث الترويسة والملخص فورًا بدل ما يفضل
+  // النص القديم لحد التنقل التالي. أثناء الكتابة (fromTyping) لا نعيد الرسم
+  // حتى لا نضيّع ما يُكتب؛ وحدث change يأتي بعد اكتمال الإدخال فيعيد الرسم.
+  if (!fromTyping) render();
 }
 function daysUntil(iso){
   const d = new Date((iso||'')+'T00:00:00');
@@ -556,7 +615,7 @@ function viewSummary(){
     h += '<p class="hint">محسوبة بسعر جرام الذهب عيار '+fmt(c.karatN)+': '+fmt(c.goldPriceUsed)+' '+cur()+' (آخر تحديث للأسعار: '+esc(new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}))+').</p>';
   if (!c.hasNisab) h += '<div class="callout warn"><b>حدّد النصاب الأول</b>التطبيق بيجيب سعر الذهب تلقائيًا. لو الإنترنت واقع، ادخل سعر الجرام احتياطي في الإعدادات.</div>';
   else if (!c.reached) h += '<div class="callout note"><b>مالك ما بلغش النصاب</b>الصافي الخاضع أقل من النصاب، فمفيش زكاة مستحقة حاليًا.</div>';
-  else if (c.hawlState==='none') h += '<div class="callout warn"><b>الزكاة دي متوقعة، مش مستحقة لسه</b>لازم تحدد تاريخ بلوغ المال النصاب، وبعد سنة هجرية (٣٥٤ يوم) تجب الزكاة.</div><div style="margin-top:10px"><button class="btn ghost" id="gotoHawl">تحديد تاريخ بلوغ النصاب</button></div>';
+  else if (c.hawlState==='none') h += '<div class="callout warn"><b>الزكاة دي متوقعة، مش مستحقة لسه</b>لازم تحدد تاريخ بلوغ المال النصاب، وبعد سنة هجرية كاملة تجب الزكاة.</div><div style="margin-top:10px"><button class="btn ghost" id="gotoHawl">تحديد تاريخ بلوغ النصاب</button></div>';
   else if (c.hawlState==='pending') h += '<div class="callout note"><b>الحول لم يكتمل بعد</b>الزكاة المتوقعة '+fmt(c.dueProjected)+' '+cur()+'، وتستحق في '+dateAr(c.dueDate)+'.</div>';
   else h += '<div class="callout ok"><b>الحول اكتمل</b>الزكاة مستحقة الآن.</div>';
   h += '</div>';
@@ -692,7 +751,7 @@ function viewSettings(){
   h += '<div class="facts">'+fact('النصاب الحالي', c.hasNisab?fmt(c.nisab)+' '+cur():'غير محدد')+'</div>';
   h += '<label>تاريخ بلوغ المال النصاب</label><input type="date" id="st_hawlStart" value="'+esc(S.st.hawlStart)+'">';
   h += '<div id="hawlInfo">'+hawlInfoHtml()+'</div>';
-  h += '<p class="hint">بعد ٣٥٤ يوم من التاريخ ده (سنة هجرية) تجب الزكاة. ممكن تكتب التاريخ أو تختاره من التقويم.</p>';
+  h += '<p class="hint">بعد سنة هجرية كاملة من التاريخ ده تجب الزكاة. ممكن تكتب التاريخ أو تختاره من التقويم.</p>';
   h += '<div style="margin-top:12px"><button class="btn ghost" id="refreshNow">تحديث الأسعار الآن</button></div>';
   h += '<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px"><h2 style="font-size:15px">تصدير ونسخ احتياطي</h2>'
     + '<div style="display:flex;flex-direction:column;gap:8px">'
@@ -755,6 +814,7 @@ function delBtn(kind, id){
 }
 
 function render(){
+  renderDeferred = false; // أي رسم فعلي يلبّي طلب الرسم المؤجل
   const app = document.getElementById('app');
   if (S.view==='loading'){
     app.innerHTML = '<div class="wrap"><header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">حاسبة الزكاة ودفتر الحسابات</div></div></div></header>'
@@ -881,7 +941,7 @@ function bindApp(){
     on('fi_amount','input', e=>{S.fi.amount=e.target.value;});
     on('fi_conv','change', e=>{S.fi.conv = e.target.value==='yes'; render();});
     on('addIncome','click', ()=>{
-      const a=num(S.fi.amount); if(a<=0) return;
+      const a=num(S.fi.amount || domVal('fi_amount')); if(a<=0) return;
       let rate;
       if (S.fi.ccy!==base() && S.fi.conv){
         const r=rateTo(S.fi.ccy,base());
@@ -889,7 +949,7 @@ function bindApp(){
         rate=r;
       }
       S.formErr='';
-      const rec = { id:S.editInc||uid(), date:S.fi.date||today(), source:(S.fi.source||'').trim()||'دخل', amount:a, ccy:S.fi.ccy, conv:S.fi.ccy!==base()&&S.fi.conv, rate };
+      const rec = { id:S.editInc||uid(), date:S.fi.date || domVal('fi_date') || today(), source:(S.fi.source || domVal('fi_source') || '').trim()||'دخل', amount:a, ccy:S.fi.ccy, conv:S.fi.ccy!==base()&&S.fi.conv, rate };
       if (S.editInc) S.incomes = S.incomes.map(x=>String(x.id)===String(S.editInc)?rec:x);
       else S.incomes = [rec, ...S.incomes];
       S.editInc=null; S.fi.source=''; S.fi.amount='';
@@ -908,12 +968,12 @@ function bindApp(){
     on('addAsset','click', ()=>{
       let rec;
       if (S.fa.kind==='gold'){
-        const g=num(S.fa.grams); if(g<=0) return;
-        rec = { id:S.editAst||uid(), kind:'gold', name:(S.fa.name||'').trim()||('ذهب عيار '+S.fa.karat), amount:0, grams:g, karat:num(S.fa.karat)||21 };
+        const g=num(S.fa.grams || domVal('fa_grams')); if(g<=0) return;
+        rec = { id:S.editAst||uid(), kind:'gold', name:(S.fa.name || domVal('fa_name') || '').trim()||('ذهب عيار '+S.fa.karat), amount:0, grams:g, karat:num(S.fa.karat)||21 };
         S.fa.name=''; S.fa.grams='';
       } else {
-        const a=num(S.fa.amount); if(a<=0) return;
-        rec = { id:S.editAst||uid(), kind:S.fa.kind, name:(S.fa.name||'').trim()||kindOf(S.fa.kind).label, amount:a, ccy:S.fa.ccy };
+        const a=num(S.fa.amount || domVal('fa_amount')); if(a<=0) return;
+        rec = { id:S.editAst||uid(), kind:S.fa.kind, name:(S.fa.name || domVal('fa_name') || '').trim()||kindOf(S.fa.kind).label, amount:a, ccy:S.fa.ccy };
         S.fa.name=''; S.fa.amount='';
       }
       if (S.editAst) S.assets = S.assets.map(x=>String(x.id)===String(S.editAst)?rec:x);
@@ -929,14 +989,14 @@ function bindApp(){
     on('fp_ccy','change', e=>{S.fp.ccy=e.target.value; render();});
     on('fp_amount','input', e=>{S.fp.amount=e.target.value;});
     on('addPay','click', ()=>{
-      const a=num(S.fp.amount); if(a<=0) return;
+      const a=num(S.fp.amount || domVal('fp_amount')); if(a<=0) return;
       const c=S.fp.ccy||base();
       let amount=a, ccy=c, rate;
       if (c!==base()){
         const r=rateTo(c,base());
         if (r!=null){ amount=Math.round(a*r*100)/100; ccy=base(); rate=r; }
       }
-      const rec = { id:S.editPay||uid(), date:S.fp.date||today(), to:(S.fp.to||'').trim()||'زكاة', amount, ccy };
+      const rec = { id:S.editPay||uid(), date:S.fp.date || domVal('fp_date') || today(), to:(S.fp.to || domVal('fp_to') || '').trim()||'زكاة', amount, ccy };
       if (S.editPay) S.pays = S.pays.map(x=>String(x.id)===String(S.editPay)?rec:x);
       else S.pays = [rec, ...S.pays];
       S.editPay=null; S.fp.to=''; S.fp.amount='';
