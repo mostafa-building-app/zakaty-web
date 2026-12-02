@@ -196,8 +196,8 @@ let S = {
   rates: { ts:0, date:'', usd:{} },
   ratePhase: 'idle', rateMsg: '',
   saveState: 'saved',        // saved | saving | error
-  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'' },
-  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'' },
+  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', ownedDateRaw:'' },
+  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', ownedDateRaw:'' },
   fp: { date: today(), to:'', amount:'', ccy:'EGP' },
   formErr: '',
   delConfirm: null,
@@ -458,35 +458,39 @@ function validPastDate(v){
 // الفوري أثناء الكتابة يحفظ تواريخ جزئية أو سخيفة (مثل سنة 0002) ويعيد بناء
 // الصفحة فيضيّع بقية الكتابة. لذلك لا نلتزم أبدًا أثناء الكتابة: الالتزام
 // يكون عند الخروج من الحقل (blur) أو بعد توقف الكتابة 250ms، وأي كتابة
-// جديدة تلغي الالتزام المؤجل.
-function bindDateCommit(el, commit){
+// جديدة تلغي الالتزام المؤجل. onInput اختياري: يُستدعى مع كل ضغطة (مثلًا
+// لمسح خطأ قديم فور بدء التصحيح).
+function bindDateCommit(el, commit, onInput){
   if (!el) return;
   let t = null;
-  el.addEventListener('input', ()=>{ clearTimeout(t); t = null; });
+  el.addEventListener('input', ()=>{ clearTimeout(t); t = null; if (onInput) onInput(el); });
   el.addEventListener('change', ()=>{ clearTimeout(t); t = setTimeout(()=>commit(false), 250); });
   el.addEventListener('blur', ()=>{ clearTimeout(t); commit(true); });
 }
 // يلتزم بتاريخ بلوغ النصاب عند الخروج من الحقل (أو بعد توقف الكتابة):
 // تاريخ صحيح فقط (انظر validPastDate). أثناء الكتابة لا يُحفظ شيء ولا
-// تظهر أخطاء ولا تُمسح القيمة المحفوظة. عند الالتزام بتاريخ غير صحيح يظهر
-// خطأ عربي بجانب الحقل ويعود الحقل للقيمة المحفوظة قبل ذلك.
+// تُمسح القيمة المحفوظة. عند الالتزام بتاريخ غير صحيح يظهر خطأ عربي بجانب
+// الحقل فورًا — حتى قبل الخروج منه، حتى لا يبقى الرفض صامتًا — ويعود الحقل
+// للقيمة المحفوظة قبل ذلك عند الخروج منه فقط، فيقدر المستخدم يكمل الكتابة
+// والتصحيح. الخطأ يعيش في S.hawlErr فيظهر في كل إعادة رسم حتى يُدخل تاريخًا صحيحًا.
 function commitHawlStart(fromBlur){
   const el = document.getElementById('st_hawlStart');
   const v = el ? String(el.value||'').trim() : '';
   let changed = false;
   if (!v){
     if (!fromBlur) return; // ما زال يكتب؛ الالتزام النهائي عند الخروج
-    if (S.st.hawlStart !== '' || S.hawlErr){ S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); scheduleSave(); changed = true; }
+    if (S.st.hawlStart !== '' || S.hawlErr){ S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); updateHeadline(); scheduleSave(); changed = true; }
   } else {
     const ok = validPastDate(v);
     if (!ok){
-      if (!fromBlur) return; // ما زال يكتب؛ لا خطأ ولا إعادة ضبط بعد
       S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح بين سنة 1900 و2100 وفي الماضي (يوم/شهر/سنة)، أو اختره من التقويم.';
-      updateHawlInfo();
-      if (el) el.value = S.st.hawlStart || '';
-      changed = true;
+      updateHawlInfo(); // تحديث مباشر للعنصر فيظهر الخطأ من غير إعادة رسم كاملة
+      if (fromBlur){
+        if (el) el.value = S.st.hawlStart || '';
+        changed = true;
+      }
     } else if (ok !== S.st.hawlStart || S.hawlErr){
-      S.st.hawlStart = ok; S.hawlErr=''; updateHawlInfo(); scheduleSave(); changed = true;
+      S.st.hawlStart = ok; S.hawlErr=''; updateHawlInfo(); updateHeadline(); scheduleSave(); changed = true;
     }
   }
   // إعادة رسم آمنة: أثناء الكتابة قد يكون التركيز ما زال في الحقل فيُؤجَّل
@@ -690,9 +694,9 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
     h += '<label>العملة</label><select id="'+p+'_ccy">'+ccyOptions(f.ccy)+'</select>';
     h += '<label>القيمة ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
   }
-  h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label><input type="date" id="'+p+'_ownedDate" value="'+esc(f.ownedDate||'')+'">';
+  h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label><input type="date" id="'+p+'_ownedDate" value="'+esc(ownedDateShown(f))+'">';
   h += '<p class="hint">لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة.</p>';
-  if (S.formErr) h += '<div class="err">'+esc(S.formErr)+'</div>';
+  h += '<div id="'+p+'_formErr"'+(S.formErr?' class="err"':'')+'>'+(S.formErr?esc(S.formErr):'')+'</div>';
   h += '<div style="margin-top:12px"><button class="btn" id="'+p+'_add">'+(S[ekey]?'حفظ التعديل':'إضافة')+'</button>'
     + (S[ekey] ? '<button class="btn ghost" id="'+p+'_cancel" type="button" style="margin-top:8px">إلغاء التعديل</button>' : '') + '</div>';
   h += '<p class="hint">'+hint+'</p></div>';
@@ -869,6 +873,23 @@ function delBtn(kind, id){
   return '<button class="btn ghost small" data-delask="'+key+'">حذف</button>';
 }
 
+/* ---------- سطر العنوان أعلى الصفحة ---------- */
+// نص سطر العنوان من الحساب الحالي؛ يظهر «حدّد تاريخ الحول» فقط عندما يكون
+// التاريخ غير محدد فعلًا. updateHeadline يحدّث العنصر مباشرة من غير إعادة
+// رسم كاملة، لأن إعادة الرسم تتأجل أثناء الكتابة في حقل (انظر safeRender)
+// فيبقى العنوان قديمًا بعد حفظ التاريخ من مؤقت توقف الكتابة.
+function headLineText(){
+  const c = calc();
+  if (!c.reached) return 'سجّل مدخراتك وممتلكاتك واعرف زكاتك';
+  if (c.hawlState==='due') return 'الزكاة المستحقة: '+fmt(c.due)+' '+cur();
+  if (c.hawlState==='pending') return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(c.dueDate);
+  return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — حدّد تاريخ الحول';
+}
+function updateHeadline(){
+  const el = document.getElementById('headLine');
+  if (el) el.textContent = headLineText();
+}
+
 function render(){
   renderDeferred = false; // أي رسم فعلي يلبّي طلب الرسم المؤجل
   const app = document.getElementById('app');
@@ -926,10 +947,7 @@ function render(){
     if (dLeft!=null && dLeft<=0) hawlBanner = '<div class="banner" style="background:#fbe9e7;border-color:#f2c4bd;color:#8c2b20">ميعاد الزكاة حلّ — الزكاة مستحقة الآن ('+dateAr(c.dueDate)+').</div>';
     else if (dLeft!=null && dLeft<=30) hawlBanner = '<div class="banner">ميعاد الزكاة بعد '+fmt(dLeft)+' يوم ('+dateAr(c.dueDate)+').</div>';
   }
-  const headLine = !c.reached ? 'سجّل مدخراتك وممتلكاتك واعرف زكاتك'
-    : c.hawlState==='due' ? 'الزكاة المستحقة: '+fmt(c.due)+' '+cur()
-    : c.hawlState==='pending' ? 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(c.dueDate)
-    : 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — حدّد تاريخ الحول';
+  const headLine = headLineText();
   let body = '';
   if (S.tab==='sum') body = viewSummary();
   else if (S.tab==='sav') body = viewSavings();
@@ -941,7 +959,7 @@ function render(){
     + hawlBanner
     + '<header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">'+esc(S.session.user.email)+' · <span id="saveState"></span></div></div></div>'
     + '<button class="btn ghost small" id="signout">خروج</button></header>'
-    + '<div style="margin-bottom:6px;font-size:15px;font-weight:800">'+esc(headLine)+'</div>'
+    + '<div id="headLine" style="margin-bottom:6px;font-size:15px;font-weight:800">'+esc(headLine)+'</div>'
     + '<div class="ratebar"><span>'+rateStatusText()+'</span><button class="linkbtn" id="refreshBtn">تحديث الأسعار</button></div>'
     + tabsBar()
     + body
@@ -952,28 +970,45 @@ function render(){
   renderSaveDot();
 }
 
+// القيمة المعروضة في حقل تاريخ الامتلاك: آخر قيمة مكتوبة كما هي إن وُجدت،
+// وإلا القيمة الملتزَم بها في النموذج. نحتفظ بالمكتوب حتى يبقى ظاهرًا بعد
+// إعادة رسم (مثلًا بعد منع «إضافة» بتاريخ غير صحيح)، فيرى المستخدم ما رُفض.
+function ownedDateShown(f){
+  return (f.ownedDateRaw!=null && f.ownedDateRaw!=='') ? f.ownedDateRaw : (f.ownedDate||'');
+}
+function updateFormErr(p){
+  const el = document.getElementById(p+'_formErr');
+  if (!el) return;
+  el.textContent = S.formErr || '';
+  el.className = S.formErr ? 'err' : '';
+}
+
 // يلتزم بتاريخ امتلاك البند عند الخروج من الحقل (أو بعد توقف الكتابة):
 // تاريخ صحيح فقط (انظر validPastDate). أثناء الكتابة لا يتغير شيء،
 // والقيمة الصالحة السابقة في النموذج تبقى كما هي. عند الالتزام بتاريخ
-// غير صحيح يظهر خطأ عربي ويعود الحقل للقيمة الصالحة السابقة.
+// غير صحيح يظهر خطأ عربي وتبقى القيمة المكتوبة ظاهرة في الحقل مع الخطأ
+// حتى يصححها المستخدم — ولا نعيد ضبط الحقل للقيمة القديمة، لأن معالج
+// «إضافة» يقرأ القيمة المعروضة لحظيًا عند الضغطة، وإعادة الضبط كانت تضيّع
+// التاريخ غير الصحيح من التحقق فيُحفظ البند بلا تاريخ.
 function commitOwnedDate(p, fkey, fromBlur){
   const el = document.getElementById(p+'_ownedDate');
   const f = S[fkey];
   const v = el ? String(el.value||'').trim() : '';
   if (!v){
     if (!fromBlur) return;
-    if (f.ownedDate !== ''){ f.ownedDate=''; S.formErr=''; }
+    if (f.ownedDate !== '' || f.ownedDateRaw){ f.ownedDate=''; f.ownedDateRaw=''; S.formErr=''; updateFormErr(p); }
     return;
   }
   const ok = validPastDate(v);
   if (!ok){
-    if (!fromBlur) return;
+    if (!fromBlur) return; // ما زال يكتب؛ لا خطأ بعد
     S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.';
-    if (el) el.value = f.ownedDate || '';
+    f.ownedDateRaw = v;
+    updateFormErr(p); // تحديث مباشر للعنصر فيظهر الخطأ من غير إعادة رسم كاملة
     safeRender();
     return;
   }
-  if (ok !== f.ownedDate){ f.ownedDate = ok; S.formErr=''; }
+  if (ok !== f.ownedDate || f.ownedDateRaw !== ok){ f.ownedDate = ok; f.ownedDateRaw = ok; S.formErr=''; updateFormErr(p); }
 }
 
 /* ---------- ربط نموذج المدخرات/الممتلكات ---------- */
@@ -988,14 +1023,25 @@ function bindAssetForm(p, fkey, ekey){
   on(p+'_grams','input', e=>{F().grams=e.target.value;});
   on(p+'_ccy','change', e=>{F().ccy=e.target.value;});
   on(p+'_amount','input', e=>{F().amount=e.target.value;});
-  bindDateCommit(document.getElementById(p+'_ownedDate'), (fromBlur)=>commitOwnedDate(p, fkey, fromBlur));
+  bindDateCommit(document.getElementById(p+'_ownedDate'), (fromBlur)=>commitOwnedDate(p, fkey, fromBlur), (el)=>{
+    // نحتفظ بآخر قيمة مكتوبة كما هي: الخروج من الحقل قد يعيد ضبط القيمة
+    // المعروضة للقيمة القديمة، ومعالج «إضافة» يقرأ هذه القيمة المحفوظة عند
+    // الضغطة فيتحقق منها. وأي كتابة جديدة تمسح خطأً قديمًا فورًا.
+    F().ownedDateRaw = el ? String(el.value||'') : '';
+    if (S.formErr){ S.formErr=''; updateFormErr(p); }
+  });
   on(p+'_add','click', ()=>{
     const f = F();
-    // يقرأ القيمة المعروضة مباشرة كاحتياط لو لم يصل التزام blur بعد، ثم
-    // يتحقق بنفس قواعد validPastDate (صيغة، تاريخ حقيقي، 1900–2100، ماضٍ).
-    let ownedDate = String(f.ownedDate || domVal(p+'_ownedDate') || '').trim();
-    if (ownedDate && !validPastDate(ownedDate)){
-      S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.'; render(); return;
+    // يقرأ القيمة المعروضة لحظيًا من الحقل نفسه (هي مصدر الحقيقة لما يراه
+    // المستخدم) ويتحقق منها بنفس قواعد validPastDate (صيغة، تاريخ حقيقي،
+    // 1900–2100، ماضٍ)، مع احتياط بالقيمة المحفوظة لو تعذّرت قراءة الحقل.
+    // مهم: لا نعيد ضبط الحقل عند الالتزام بتاريخ غير صحيح، حتى تصل القيمة
+    // المكتوبة هنا كما هي فتُمنع بدل أن تُسقَط بصمت ويُحفظ البند بلا تاريخ.
+    const live = domVal(p+'_ownedDate');
+    const raw = String((live !== '' ? live : ownedDateShown(f)) || '').trim();
+    const ownedDate = raw ? validPastDate(raw) : '';
+    if (raw && !ownedDate){
+      S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.'; updateFormErr(p); render(); return;
     }
     S.formErr='';
     let rec;
@@ -1010,10 +1056,10 @@ function bindAssetForm(p, fkey, ekey){
     }
     if (S[ekey]) S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
     else S.assets = [...S.assets, rec];
-    S[ekey]=null; f.ownedDate='';
+    S[ekey]=null; f.ownedDate=''; f.ownedDateRaw='';
     render(); scheduleSave();
   });
-  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; render(); });
+  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDateRaw=''; render(); });
 }
 
 function bindApp(){
@@ -1034,7 +1080,7 @@ function bindApp(){
       const it = S.assets.find(x=>String(x.id)===id); if(!it) return;
       const isSav = SAV_KINDS.includes(it.kind);
       const f = isSav ? S.fsv : S.fpr;
-      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||'';
+      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||''; f.ownedDateRaw=it.ownedDate||'';
       if (isSav){ S.editSav=id; S.editProp=null; S.tab='sav'; }
       else { S.editProp=id; S.editSav=null; S.tab='prop'; }
     }
@@ -1085,7 +1131,11 @@ function bindApp(){
     on('st_grams','input', e=>{S.st.grams=e.target.value; scheduleSave();});
     on('st_goldPrice','input', e=>{S.st.goldPrice=e.target.value; scheduleSave();});
     on('st_manualNisab','input', e=>{S.st.manualNisab=e.target.value; scheduleSave();});
-    bindDateCommit(document.getElementById('st_hawlStart'), commitHawlStart);
+    bindDateCommit(document.getElementById('st_hawlStart'), commitHawlStart, ()=>{
+      // أي كتابة جديدة تمسح خطأً قديمًا فورًا من العرض، حتى لا يبقى ظاهرًا
+      // أثناء تصحيح التاريخ.
+      if (S.hawlErr){ S.hawlErr=''; updateHawlInfo(); }
+    });
     on('refreshNow','click', ()=>refreshRates(true));
     on('exportCsv','click', exportCSV);
     on('exportBackup','click', exportBackup);
