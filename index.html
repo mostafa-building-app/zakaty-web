@@ -712,7 +712,7 @@ async function boot(){
     const had = !!S.session, has = !!session;
     S.session = session;
     if (!had && has){ S.view='app'; render(); await loadState(); render(); refreshRates(false); }
-    else if (had && !has){ S.view='auth'; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; render(); }
+    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; render(); }
   });
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && S.session) refreshRates(false); });
   setInterval(()=>{ if(document.visibilityState==='visible' && S.session){ lastRateTry=0; refreshRates(false); } }, 60000);
