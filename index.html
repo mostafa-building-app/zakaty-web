@@ -194,6 +194,9 @@ const DEFAULT_SETTINGS = { base:'EGP', karat:'24', mode:'gold', goldPrice:'', gr
 let S = {
   session: null,
   view: 'loading',           // loading | auth | app | recovery
+  dataLoaded: false,         // أول تحميل لبيانات الحساب اكتمل؟ لحد ما يكتمل،
+                             // التطبيق بيعرض شاشة التحميل بدل أرقام صفرية
+                             // ورسالة "ما بلغش النصاب" المضللة.
   authMode: 'login',         // login | signup
   authBusy: false, authErr: '', authMsg: '',
   tab: 'sum',
@@ -423,6 +426,17 @@ async function loadState(){
     S.assets = Array.isArray(d.assets)?d.assets:[];
     S.assets.forEach(a=>{ if (a && a.ownedDate && !validPastDate(a.ownedDate)) a.ownedDate=''; });
     S.pays = Array.isArray(d.pays)?d.pays:[];
+  }
+}
+// أول تحميل بعد الدخول: بيانات الحساب من السحابة، ولو مفيش أسعار محفوظة
+// محاولة واحدة لجلبها (بحد أقصى 5 ثوانٍ) قبل أول رسم، عشان الملخص
+// ما يعرضش أصفار ورسالة "ما بلغش النصاب" قبل ما يعرف النصاب الحقيقي.
+// لو الجلب فشل أو اتأخر، العرض بيكمل بالحالة الفعلية (بلا أسعار) والأسعار
+// بتتحدث لما توصل.
+async function firstLoad(){
+  try{ await loadState(); } finally { S.dataLoaded = true; }
+  if (!hasRates()){
+    await Promise.race([refreshRates(true), new Promise(r=>setTimeout(r,5000))]);
   }
 }
 function scheduleSave(){
@@ -699,7 +713,7 @@ async function doUpdatePassword(ev){
   const { error } = await sb.auth.updateUser({ password:p1 });
   S.authBusy=false;
   if (error){ S.authErr=arErr(error.message); render(); }
-  else { S.authMsg=''; S.view='app'; render(); }
+  else { S.authMsg=''; S.view='app'; render(); await firstLoad(); syncFormCcy(); render(); }
 }
 function arErr(m){
   m = String(m||'');
@@ -1002,16 +1016,29 @@ function updateHeadline(){
   if (el) el.textContent = headLineText();
 }
 
+function skeletonHtml(){
+  return '<div class="wrap"><header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">حاسبة الزكاة ودفتر الحسابات</div></div></div></header>'
+    + '<div class="skel" style="height:22px;width:70%;margin:6px 0 14px"></div>'
+    + '<div class="skel" style="height:150px;margin-bottom:14px"></div>'
+    + '<div class="skel" style="height:110px;margin-bottom:14px"></div>'
+    + '<div class="skel" style="height:110px"></div>'
+    + '<p class="hint center" style="margin-top:16px"><span class="spin"></span> جاري تحميل بياناتك…</p></div>';
+}
+// أول تحميل اكتمل فعلًا؟ لازم شرطين: بيانات الحساب وصلت من السحابة،
+// والأسعار معروفة (محفوظة أو محاولة جلب واحدة خلصت) — من غير سعر الذهب
+// النصاب مجهول، والملخص كان بيعرض "ما بلغش النصاب" ظلمًا قبل ما يعرفه.
+function firstLoadReady(){
+  if (!S.dataLoaded) return false;
+  return hasRates() || S.ratePhase==='ok' || S.ratePhase==='err';
+}
+
 function render(){
   renderDeferred = false; // أي رسم فعلي يلبّي طلب الرسم المؤجل
   const app = document.getElementById('app');
-  if (S.view==='loading'){
-    app.innerHTML = '<div class="wrap"><header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">حاسبة الزكاة ودفتر الحسابات</div></div></div></header>'
-      + '<div class="skel" style="height:22px;width:70%;margin:6px 0 14px"></div>'
-      + '<div class="skel" style="height:150px;margin-bottom:14px"></div>'
-      + '<div class="skel" style="height:110px;margin-bottom:14px"></div>'
-      + '<div class="skel" style="height:110px"></div>'
-      + '<p class="hint center" style="margin-top:16px"><span class="spin"></span> جاري تحميل بياناتك…</p></div>';
+  if (S.view==='loading' || (S.view==='app' && !firstLoadReady())){
+    // لسه أول تحميل ما اكتملش (بيانات الحساب أو الأسعار): شاشة تحميل،
+    // مش ملخص بأرقام صفرية ورسالة "ما بلغش النصاب" قبل ما نعرف الحقيقة.
+    app.innerHTML = skeletonHtml();
     return;
   }
   if (S.view==='recovery'){
@@ -1289,7 +1316,7 @@ async function boot(){
   const { data:{ session } } = await sb.auth.getSession();
   S.session = session;
   if (isRecovery && session){ S.view='recovery'; }
-  else if (session){ S.view='app'; await loadState(); syncFormCcy(); }
+  else if (session){ S.view='app'; await firstLoad(); syncFormCcy(); }
   else { S.view='auth'; }
   render();
   if (S.session) refreshRates(false);
@@ -1297,8 +1324,8 @@ async function boot(){
     if (event==='PASSWORD_RECOVERY'){ S.session=session; S.view='recovery'; render(); return; }
     const had = !!S.session, has = !!session;
     S.session = session;
-    if (!had && has){ S.view='app'; render(); await loadState(); syncFormCcy(); render(); refreshRates(false); }
-    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; render(); }
+    if (!had && has){ S.view='app'; render(); await firstLoad(); syncFormCcy(); render(); refreshRates(false); }
+    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; render(); }
   });
   document.addEventListener('focusout', ()=>setTimeout(flushDeferredRender, 50));
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && S.session) refreshRates(false); });
