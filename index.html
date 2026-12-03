@@ -152,6 +152,7 @@ const RATE_URLS = [
 ];
 const LIVE_FX = 'https://api.coinbase.com/v2/exchange-rates?currency=USD';
 const LIVE_GOLD = 'https://api.exchange.coinbase.com/products/PAXG-USD/ticker';
+const LIVE_SILVER = 'https://api.gold-api.com/price/XAG'; // سعر الفضة: دولار للأونصة (تحققنا منه بالـ curl)
 const KINDS = [
   { value:'cash',   label:'نقدي / حساب بنكي',        zakat:'yes' },
   { value:'gold',   label:'ذهب (بالجرام، بسعر لحظي)', zakat:'yes' },
@@ -192,7 +193,7 @@ const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<'
 const domVal = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 
 /* ---------- الحالة ---------- */
-const DEFAULT_SETTINGS = { base:'EGP', karat:'24', mode:'gold', goldPrice:'', grams:'85', manualNisab:'', hawlStart:'' };
+const DEFAULT_SETTINGS = { base:'EGP', karat:'24', mode:'gold', nisabBasis:'lower', goldPrice:'', grams:'85', manualNisab:'', hawlStart:'' };
 let S = {
   session: null,
   view: 'loading',           // loading | auth | app | recovery
@@ -212,8 +213,8 @@ let S = {
   rates: { ts:0, date:'', usd:{} },
   ratePhase: 'idle', rateMsg: '',
   saveState: 'saved',        // saved | saving | error
-  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true },
-  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true },
+  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true, goldPurpose:'save', collectible:'sure', investPurpose:'trade', totalBalance:'' },
+  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true, goldPurpose:'save', collectible:'sure', investPurpose:'trade', totalBalance:'' },
   fp: { date: today(), to:'', amount:'', ccy:'EGP' },
   fpDateErr: '',
   formErr: '',
@@ -236,8 +237,8 @@ async function getJson(url){
 async function fetchRates(){
   const codes = CCY.map(x=>x.value);
   const usd = { usd:1 };
-  let fx='', gold='', goldTs='', date='';
-  const [fxR, goldR] = await Promise.allSettled([getJson(LIVE_FX), getJson(LIVE_GOLD)]);
+  let fx='', gold='', goldTs='', silver='', date='';
+  const [fxR, goldR, silverR] = await Promise.allSettled([getJson(LIVE_FX), getJson(LIVE_GOLD), getJson(LIVE_SILVER)]);
   if (fxR.status==='fulfilled'){
     const rt = (fxR.value && fxR.value.data && fxR.value.data.rates) || {};
     for (const c of codes){ const v = Number(rt[c]); if (Number.isFinite(v)&&v>0) usd[c.toLowerCase()] = v; }
@@ -247,22 +248,29 @@ async function fetchRates(){
     const p = Number(goldR.value && goldR.value.price);
     if (Number.isFinite(p) && p>500){ usd.xau = 1/p; gold='live'; goldTs=String((goldR.value&&goldR.value.time)||''); }
   }
+  // الفضة: سعر الأونصة بالدولار من gold-api؛ فشلها لا يفشل الجلب كله —
+  // النصاب يرجع مؤقتًا للذهب مع تنبيه (انظر calc).
+  if (silverR.status==='fulfilled'){
+    const p = Number(silverR.value && silverR.value.price);
+    if (Number.isFinite(p) && p>1){ usd.xag = 1/p; silver='live'; }
+  }
   if (!usd.egp || !usd.xau){
     let ok=false;
     for (const url of RATE_URLS){
       try{
         const j = await getJson(url);
         const d = {};
-        for (const c of [...codes.map(x=>x.toLowerCase()),'xau']){ const v=Number(j&&j.usd&&j.usd[c]); if(Number.isFinite(v)&&v>0) d[c]=v; }
+        for (const c of [...codes.map(x=>x.toLowerCase()),'xau','xag']){ const v=Number(j&&j.usd&&j.usd[c]); if(Number.isFinite(v)&&v>0) d[c]=v; }
         if (!d.egp || !d.xau) continue;
         if (!fx){ for (const c of codes){ const k=c.toLowerCase(); if(d[k]) usd[k]=d[k]; } fx='daily'; date=String(j.date||''); }
         if (!gold){ usd.xau=d.xau; gold='daily'; date = date || String(j.date||''); }
+        if (!silver && d.xag){ usd.xag=d.xag; silver='daily'; }
         ok=true; break;
       }catch(e){}
     }
     if (!ok && (!usd.egp || !usd.xau)) throw new Error('تعذر الاتصال');
   }
-  return { ts:Date.now(), date, usd, fx, gold, goldTs };
+  return { ts:Date.now(), date, usd, fx, gold, goldTs, silver };
 }
 let lastRateTry = 0;
 async function refreshRates(force){
@@ -296,6 +304,12 @@ function goldGram(karat){
   const g = ((1/u.xau)/OZ) * (u[base().toLowerCase()]||0) * (karat/24);
   return g || null;
 }
+function silverGram(){
+  const u=U();
+  if(!u.xag) return null;
+  const g = ((1/u.xag)/OZ) * (u[base().toLowerCase()]||0);
+  return g || null;
+}
 function assetValue(a){
   if (a.grams){ const g=goldGram(a.karat||24); return g==null?null:a.grams*g; }
   const r = rateTo(a.ccy||base(), base());
@@ -308,8 +322,7 @@ function incomeNow(i){
   if (r!=null) return i.amount*r;
   return i.conv&&i.rate ? i.amount*i.rate : null;
 }
-/* ---------- تاريخ استحقاق الحول (الذكرى السنوية الهجرية) ---------- */
-// الحول سنة هجرية كاملة: تاريخ الاستحقاق هو نفس اليوم والشهر الهجريين بعد سنة،
+/* ---------- تاريخ استحقاق الحول (الذكرى السنوية الهجرية) ---------- */// الحول سنة هجرية كاملة: تاريخ الاستحقاق هو نفس اليوم والشهر الهجريين بعد سنة،
 // وليس عددًا ثابتًا من الأيام الميلادية (السنة الهجرية 354 أو 355 يومًا).
 // نستخدم تقويم أم القرى نفسه الذي يعرضه التطبيق، فيتطابق التاريخ المعروض مع
 // التاريخ الهجري لتاريخ بلوغ النصاب.
@@ -350,13 +363,42 @@ function hawlDueDate(v){
   d.setDate(d.getDate()+354);
   return d.toISOString().slice(0,10);
 }
+// التصنيف الفعلي للبند بعد خيارات الفتوى: ذهب الزينة للاستعمال ودين
+// مشكوك فيه لا يُضمان للوعاء (يُعاملان كغير خاضعين)؛ الباقي كما هو.
+// البنود القديمة بلا خيارات محفوظة تُعامل بالافتراضي (زكاتي/مضمون).
+function effectiveZakat(a){
+  const z = kindOf(a.kind).zakat;
+  if (z==='yes'){
+    if (a.kind==='gold' && a.goldPurpose==='jewelry') return 'no';
+    if (a.kind==='owed' && a.collectible==='doubtful') return 'no';
+  }
+  return z;
+}
 function calc(){
   const karatN = num(S.st.karat||'24')||24;
   const liveGold = goldGram(karatN);
   const usedLive = S.st.mode==='gold' && liveGold!=null;
   const goldPriceUsed = usedLive ? liveGold : num(S.st.goldPrice);
-  const nisab = S.st.mode==='gold' ? goldPriceUsed*num(S.st.grams) : num(S.st.manualNisab);
-  const sumKind = z => S.assets.filter(a=>kindOf(a.kind).zakat===z).reduce((t,a)=>t+(assetValue(a)||0),0);
+  // أساس النصاب (توصية الفتوى 1): نصاب الذهب 85 جم، ونصاب الفضة 595 جم.
+  // «أدنى النصابين» هو الأقل بينهما — وهو الافتراضي للحسابات الجديدة،
+  // وفق قول المجامع المعاصرة. وإن لم يتوفر سعر الفضة يرجع النصاب مؤقتًا
+  // للذهب مع تنبيه، فلا تتعطل الحسبة بانقطاع مصدر سعر واحد.
+  const nisabGold = goldPriceUsed*num(S.st.grams);
+  const silverPriceUsed = silverGram();
+  const nisabSilver = silverPriceUsed!=null ? silverPriceUsed*595 : null;
+  const nisabBasis = S.st.mode==='gold' ? (S.st.nisabBasis||'gold') : 'manual';
+  let silverMissing = false, nisab;
+  if (S.st.mode==='gold'){
+    if (nisabBasis==='silver'){
+      if (nisabSilver!=null) nisab = nisabSilver;
+      else { nisab = nisabGold; silverMissing = true; }
+    } else if (nisabBasis==='lower'){
+      if (nisabSilver!=null && nisabGold>0) nisab = Math.min(nisabGold, nisabSilver);
+      else if (nisabSilver!=null) nisab = nisabSilver;
+      else { nisab = nisabGold; silverMissing = true; }
+    } else nisab = nisabGold;
+  } else nisab = num(S.st.manualNisab);
+  const sumKind = z => S.assets.filter(a=>effectiveZakat(a)===z).reduce((t,a)=>t+(assetValue(a)||0),0);
   const zakatable = sumKind('yes'), debts = sumKind('debt'), exempt = sumKind('no');
   const net = Math.max(0, zakatable-debts);
   const hasNisab = nisab>0;
@@ -371,7 +413,7 @@ function calc(){
   const t = today();
   let dueZak=0, pendZak=0, nodateZak=0, nextDueDate='', cycleStart='';
   S.assets.forEach(a=>{
-    if (kindOf(a.kind).zakat!=='yes') return;
+    if (effectiveZakat(a)!=='yes') return;
     const v = assetValue(a)||0;
     const dd = a.ownedDate ? hawlDueDate(a.ownedDate) : dueDate;
     if (!dd){ nodateZak+=v; return; }
@@ -416,7 +458,7 @@ function calc(){
   const missing = S.assets.filter(a=>assetValue(a)==null).length;
   const incSum = S.incomes.reduce((t,i)=>t+(incomeNow(i)||0),0);
   const incSumMissing = S.incomes.filter(i=>incomeNow(i)==null).length;
-  return { karatN, usedLive, goldPriceUsed, nisab, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, pending, nodate, pendingTotal: pending+nodate, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate, nextDueDate, cycleStart };
+  return { karatN, usedLive, goldPriceUsed, nisab, nisabGold, nisabSilver, nisabBasis, silverMissing, silverPriceUsed, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, pending, nodate, pendingTotal: pending+nodate, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate, nextDueDate, cycleStart };
 }
 
 /* ---------- التخزين السحابي ---------- */
@@ -434,6 +476,11 @@ async function loadState(uid){
     if (data && data.data){
       const d = data.data;
       S.st = {...DEFAULT_SETTINGS, ...(d.settings||{})};
+      // ترحيل أساس النصاب: حسابات قديمة حُفظت قبل إضافة الخيار تبقى على
+      // الذهب فقط حتى يغيّر المستخدم الإعداد بنفسه — فلا تتغير أرقام أحد
+      // بصمت. الحسابات الجديدة بلا إعدادات محفوظة تأخذ الافتراضي (أدنى النصابين).
+      if (!('nisabBasis' in (d.settings||{}))) S.st.nisabBasis='gold';
+      else if (!['gold','silver','lower'].includes(S.st.nisabBasis)) S.st.nisabBasis='gold';
       // قيم قديمة غير صالحة (مثل سنة 0002 من نسخة سابقة) تُمسح حتى لا تعرض
       // تواريخ هجرية بلا معنى؛ القيم الصالحة تبقى كما هي.
       if (S.st.hawlStart && !validPastDate(S.st.hawlStart)) S.st.hawlStart='';
@@ -672,6 +719,14 @@ function csvCell(v){
   v = String(v==null?'':v);
   return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v;
 }
+function assetCsvNote(a){
+  let n='';
+  if (a.kind==='gold' && a.goldPurpose==='jewelry') n+=' · زينة للاستعمال (غير زكاتي)';
+  if (a.kind==='owed' && a.collectible==='doubtful') n+=' · مشكوك فيه (لا يُضم حتى يُقبض)';
+  if (a.kind==='invest' && a.investPurpose==='hold') n+=' · اقتناء للريع (تُحسب القيمة الكاملة)';
+  if (a.kind==='debt' && a.totalBalance) n+=' · إجمالي القرض: '+a.totalBalance+' '+(a.ccy||base());
+  return n;
+}
 function exportCSV(){
   const c = calc();
   const L = [];
@@ -691,7 +746,7 @@ function exportCSV(){
   L.push('');
   L.push('المدخرات والممتلكات');
   L.push('النوع,الاسم,القيمة,التفاصيل,تاريخ الامتلاك,ميعاد الحول');
-  S.assets.forEach(a=>L.push([kindOf(a.kind).label,a.name,(assetValue(a)==null?'':assetValue(a)),(a.grams?a.grams+' جرام عيار '+(a.karat||24):(a.amount+' '+(a.ccy||base()))),a.ownedDate||'',(a.ownedDate?hawlDueDate(a.ownedDate):'')].map(csvCell).join(',')));
+  S.assets.forEach(a=>L.push([kindOf(a.kind).label,a.name,(assetValue(a)==null?'':assetValue(a)),(a.grams?a.grams+' جرام عيار '+(a.karat||24):(a.amount+' '+(a.ccy||base())))+assetCsvNote(a),a.ownedDate||'',(a.ownedDate?hawlDueDate(a.ownedDate):'')].map(csvCell).join(',')));
   L.push('');
   L.push('دفعات الزكاة');
   L.push('التاريخ,لمن,المبلغ,العملة');
@@ -709,6 +764,9 @@ function importBackup(file){
       const d = JSON.parse(String(rd.result||''));
       if (!d || typeof d!=='object' || !Array.isArray(d.incomes) || !Array.isArray(d.assets) || !Array.isArray(d.pays)) throw new Error('bad file');
       S.st = {...DEFAULT_SETTINGS, ...(d.settings||{})};
+      // ترحيل أساس النصاب كما في loadState: نسخة قديمة بلا الخيار تبقى على الذهب فقط.
+      if (!('nisabBasis' in (d.settings||{}))) S.st.nisabBasis='gold';
+      else if (!['gold','silver','lower'].includes(S.st.nisabBasis)) S.st.nisabBasis='gold';
       S.incomes = d.incomes; S.assets = d.assets; S.pays = d.pays;
       syncFormCcy();
       saveNow(); render();
@@ -783,7 +841,7 @@ function tabsBar(){
 }
 function rateStatusText(){
   const stamp = S.rates.ts ? new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}) : '';
-  const srcTxt = 'العملات: '+(S.rates.fx==='live'?'حية (Coinbase)':'يومية')+' · الذهب: '+(S.rates.gold==='live'?'حي (PAXG من Coinbase)':'يومي');
+  const srcTxt = 'العملات: '+(S.rates.fx==='live'?'حية (Coinbase)':'يومية')+' · الذهب: '+(S.rates.gold==='live'?'حي (PAXG من Coinbase)':'يومي')+' · الفضة: '+(U().xag?(S.rates.silver==='live'?'حية (gold-api)':S.rates.silver==='daily'?'يومية':'محفوظة'):'غير متاحة');
   if (S.ratePhase==='loading') return '<span class="spin"></span> جاري تحديث الأسعار…';
   if (S.ratePhase==='err') return hasRates() ? 'ما قدرناش نحدّث ('+esc(S.rateMsg)+'). آخر أسعار محفوظة من '+esc(stamp)+'.' : 'ما قدرناش نجيب الأسعار ('+esc(S.rateMsg)+').';
   return hasRates() ? 'الأسعار اتحدّثت '+esc(stamp)+'. '+srcTxt+(S.rates.fx==='daily'||S.rates.gold==='daily'?' (بيانات يوم '+esc(S.rates.date)+')':'') : 'لسه ما جبناش الأسعار';
@@ -802,6 +860,8 @@ function viewSummary(){
     + fact('الصافي الخاضع', fmt(c.net)+' '+cur())
     + fact('النصاب', c.hasNisab ? fmt(c.nisab)+' '+cur() : 'لسه ما حددتوش')
     + (S.st.mode==='gold'&&c.hasNisab ? fact('سعر جرام الذهب عيار '+fmt(c.karatN)+(c.usedLive?' (لحظي)':' (احتياطي يدوي)'), fmt(c.goldPriceUsed)+' '+cur()) : '')
+    + (S.st.mode==='gold'&&c.hasNisab&&c.nisabBasis==='lower'&&c.nisabSilver!=null ? fact('نصاب الذهب (85 جم)', fmt(c.nisabGold)+' '+cur()) + fact('نصاب الفضة (595 جم)', fmt(c.nisabSilver)+' '+cur()) : '')
+    + (S.st.mode==='gold'&&c.hasNisab&&c.nisabBasis==='silver'&&c.nisabSilver!=null ? fact('نصاب الفضة (595 جم)', fmt(c.nisabSilver)+' '+cur()) : '')
     + (c.due>0 && c.paid>0 ? fact('المستحق', fmt(c.due)+' '+cur()) : '')
     + fact('المدفوع', fmt(c.paid)+' '+cur())
     + (c.reached && c.due===0
@@ -814,7 +874,12 @@ function viewSummary(){
     + '</div>';
   if (S.st.mode==='gold' && c.hasNisab && S.rates.ts)
     h += '<p class="hint">محسوبة بسعر جرام الذهب عيار '+fmt(c.karatN)+': '+fmt(c.goldPriceUsed)+' '+cur()+' (آخر تحديث للأسعار: '+esc(new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}))+').</p>';
-  if (!c.hasNisab) h += '<div class="callout warn"><b>حدّد النصاب الأول</b>التطبيق بيجيب سعر الذهب تلقائيًا. لو الإنترنت واقع، ادخل سعر الجرام احتياطي في الإعدادات.</div>';
+  if (S.st.mode==='gold' && c.hasNisab && c.nisabBasis==='lower' && c.nisabSilver!=null)
+    h += '<p class="hint">النصاب المعتمد هو الأدنى بين نصاب الذهب ونصاب الفضة ('+(c.nisabSilver<c.nisabGold?'نصاب الفضة':'نصاب الذهب')+')، وفق قول المجامع المعاصرة بأن نصاب النقود أدنى النصابين.</p>';
+  if (S.st.mode==='gold' && c.hasNisab && c.silverMissing)
+    h += '<div class="callout note"><b>سعر الفضة غير متاح حاليًا</b>النصاب محسوب مؤقتًا على الذهب فقط، وهيتحدث تلقائيًا لما يتوفر سعر الفضة. تقدر تغيّر أساس النصاب من الإعدادات.</div>';
+  h += '<p class="hint">لو نقص مالك عن النصاب أثناء الحول انقطع الحول عند الجمهور — حدّث تاريخ بداية الحول (من الإعدادات) أو تاريخ امتلاك البند لو حصل ده.</p>';
+  if (!c.hasNisab) h += '<div class="callout warn"><b>حدّد النصاب الأول</b>التطبيق بيجيب أسعار الذهب والفضة تلقائيًا. لو الإنترنت واقع، ادخل سعر الجرام احتياطي في الإعدادات.</div>';
   else if (!c.reached) h += '<div class="callout note"><b>مالك ما بلغش النصاب</b>الصافي الخاضع أقل من النصاب، فمفيش زكاة مستحقة حاليًا.</div>';
   else if (c.hawlState==='none') h += '<div class="callout warn"><b>الزكاة دي متوقعة، مش مستحقة لسه</b>لازم تحدد تاريخ بلوغ المال النصاب، وبعد سنة هجرية كاملة تجب الزكاة.</div><div style="margin-top:10px"><button class="btn ghost" id="gotoHawl">تحديد تاريخ بلوغ النصاب</button></div>';
   else if (c.hawlState==='pending') h += '<div class="callout note"><b>الحول لم يكتمل بعد</b>الزكاة المتوقعة '+fmt(c.dueProjected)+' '+cur()+'، وتستحق في '+dateAr(c.nextDueDate)+'.</div>';
@@ -844,9 +909,36 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
     h += '<label>العيار</label><select id="'+p+'_karat">'
       + ['24','21','18'].map(k=>'<option value="'+k+'"'+(k===f.karat?' selected':'')+'>عيار '+k+'</option>').join('')+'</select>';
     h += '<label>الوزن بالجرام</label><input inputmode="decimal" id="'+p+'_grams" value="'+esc(f.grams)+'">';
+    h += '<label>الغرض</label><select id="'+p+'_goldPurpose">'
+      + '<option value="save"'+(f.goldPurpose!=='jewelry'?' selected':'')+'>ادخار / استثمار (زكاتي)</option>'
+      + '<option value="jewelry"'+(f.goldPurpose==='jewelry'?' selected':'')+'>زينة للاستعمال الشخصي (غير زكاتي)</option></select>';
+    h += '<p class="hint">خلاف مشهور في زكاة حلي الزينة المستعمل: الجمهور (مالك والشافعي وأحمد) لا زكاة فيه، والحنفية وابن باز وابن عثيمين يوجبونها — والأحوط إخراجها خروجًا من الخلاف.</p>';
   } else {
     h += '<label>العملة</label><select id="'+p+'_ccy">'+ccyOptions(f.ccy)+'</select>';
-    h += '<label>القيمة ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
+    if (f.kind==='debt'){
+      h += '<label>المبلغ المستحق الأداء الآن — القسط الحالّ ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
+      h += '<label>إجمالي رصيد القرض (اختياري — للعرض فقط، لا يُخصم)</label><input inputmode="decimal" id="'+p+'_total" value="'+esc(f.totalBalance||'')+'">';
+      h += '<p class="hint">وفق قول الجمهور يُخصم الدين الحالّ فقط؛ فقرض السكن الضروري يُخصم منه القسط السنوي فقط، وديون الاستثمار تُقابل بالأصول الممولة.</p>';
+    } else {
+      h += '<label>القيمة ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
+      if (f.kind==='owed'){
+        h += '<label>قابلية التحصيل</label><select id="'+p+'_collectible">'
+          + '<option value="sure"'+(f.collectible!=='doubtful'?' selected':'')+'>مضمون (يُضم كل عام)</option>'
+          + '<option value="doubtful"'+(f.collectible==='doubtful'?' selected':'')+'>مشكوك فيه — على معسر أو ماطل (لا يُضم حتى يُقبض)</option></select>';
+        h += '<p class="hint">الدين على معسر أو ماطل أو جاحد لا زكاة فيه حتى يُقبض، فإذا قُبض زُكّي لسنة واحدة على الراجح عند ابن عثيمين.</p>';
+      }
+      if (f.kind==='invest'){
+        h += '<label>الغرض</label><select id="'+p+'_investPurpose">'
+          + '<option value="trade"'+(f.investPurpose!=='hold'?' selected':'')+'>متاجرة (كامل القيمة السوقية)</option>'
+          + '<option value="hold"'+(f.investPurpose==='hold'?' selected':'')+'>اقتناء للريع</option></select>';
+        if (f.investPurpose==='hold')
+          h += '<p class="hint">أسهم الاقتناء للريع: الزكاة على حصة الأصول الزكوية للشركة أو الأرباح الموزعة فقط (مجمع الفقه الدولي، القراران 28 و121). التطبيق حاليًا يحسب القيمة الكاملة — وهي الأحوط والأبسط.</p>';
+        h += '<p class="hint">العملات الرقمية: حكم التعامل بها خلافي، ولم يحسم مجمع الفقه الدولي حقيقتها (القرار 237 لسنة 2019).</p>';
+      }
+    }
+  }
+  if (f.kind==='home'){
+    h += '<p class="hint">العقار المؤجر: قيمته غير زكاتية، والإيجار المدخر يُدخل كنقد في المدخرات (دار الإفتاء المصرية، فتوى 5577 لسنة 2021).</p>';
   }
   // سؤال بداية الحول: «نعم» (الافتراضي عند الإضافة) تعني بداية الحول
   // تاريخ الإضافة (اليوم) — وهو الشائع لمال مملوك من زمان وسُبق تزكيته —
@@ -871,8 +963,13 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
 }
 function assetEntryHtml(a, idx){
   const v = assetValue(a);
+  const z = effectiveZakat(a);
   let s = (a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
-    + ' · '+kindOf(a.kind).label+' · '+(kindOf(a.kind).zakat==='yes'?'خاضع للزكاة':kindOf(a.kind).zakat==='debt'?'بيتخصم':'غير خاضع');
+    + ' · '+kindOf(a.kind).label+' · '+(z==='yes'?'خاضع للزكاة':z==='debt'?'بيتخصم':'غير خاضع');
+  if (a.kind==='gold' && a.goldPurpose==='jewelry') s += ' · زينة للاستعمال';
+  if (a.kind==='owed' && a.collectible==='doubtful') s += ' · مشكوك فيه — لا يُضم حتى يُقبض';
+  if (a.kind==='invest' && a.investPurpose==='hold') s += ' · اقتناء للريع (تُحسب القيمة الكاملة — الأحوط)';
+  if (a.kind==='debt' && a.totalBalance) s += '<br>إجمالي رصيد القرض: '+fmt(a.totalBalance)+' '+ccyName(a.ccy||base())+' (للعرض فقط)';
   if (a.ownedDate){
     const dd = hawlDueDate(a.ownedDate);
     s += '<br>امتلكه في: '+dateAr(a.ownedDate);
@@ -884,7 +981,7 @@ function assetEntryHtml(a, idx){
 }
 function viewSavings(){
   let h = '<div class="callout note"><b>تاريخ بداية الحول</b>لو مدخراتك عندك من زمان وسبق وزكّيت عليها قبل كده، فتاريخ إضافتها هنا هو بداية حولها الحالي — اختر «نعم» لسؤال بداية الحول. ولو أول مرة تزكّي عليها، أو عايز تحدد تاريخ امتلاكها الأصلي، اختر «لا» وحدد التاريخ من القوائم.</div>';
-  h += assetFormHtml(S.fsv, SAV_KIND_OBJS, 'sv', 'editSav', 'أضف مدخرات', 'الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار.');
+  h += assetFormHtml(S.fsv, SAV_KIND_OBJS, 'sv', 'editSav', 'أضف مدخرات', 'الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار. والمال المدخر لشراء بيت يبقى زكاتيًا حتى تشتري البيت فعلًا.');
   const items = S.assets.filter(a=>SAV_KINDS.includes(a.kind));
   h += '<div class="card"><h2>المدخرات ('+fmt(items.length)+')</h2>';
   if (!items.length) h += '<p class="hint">لسه مفيش مدخرات مسجلة.</p>';
@@ -916,7 +1013,7 @@ function viewProperties(){
   h += '</div>';
   const debts = S.assets.filter(a=>a.kind==='debt');
   h += '<div class="card"><h2>ديون مستحقة عليك ('+fmt(debts.length)+')</h2>';
-  h += '<p class="hint">الديون المستحقة عليك بتتخصم من المال الخاضع للزكاة.</p>';
+  h += '<p class="hint">الديون المستحقة عليك بتتخصم من المال الخاضع للزكاة. اكتب المبلغ المستحق الأداء الآن (القسط الحالّ) — مش إجمالي القرض — ولو عايز تسجل إجمالي الرصيد اكتبه في الحقل الاختياري للعرض بس.</p>';
   if (!debts.length) h += '<p class="hint">مفيش ديون مسجلة.</p>';
   else h += debts.map((a,i)=>assetEntryHtml(a,i)).join('');
   h += '</div>';
@@ -976,10 +1073,15 @@ function viewSettings(){
     h += '<label>عدد جرامات النصاب</label><input inputmode="decimal" id="st_grams" value="'+esc(S.st.grams)+'">';
     h += '<label>سعر جرام احتياطي ('+cur()+') لو الأسعار اللحظية مش متاحة</label><input inputmode="decimal" id="st_goldPrice" value="'+esc(S.st.goldPrice)+'">';
     h += '<p class="hint">الشائع ٨٥ جرام ذهب عيار ٢٤ (أو ما يعادله). السعر بيتجاب تلقائيًا، والرقم اليدوي بيتستخدم بس لو الاتصال فشل.</p>';
+    h += '<label>أساس النصاب</label><select id="st_nisabBasis">'
+      + '<option value="lower"'+(S.st.nisabBasis==='lower'?' selected':'')+'>أدنى النصابين — ذهب أو فضة، أيهما أقل (الأحوط للفقراء)</option>'
+      + '<option value="gold"'+(S.st.nisabBasis==='gold'?' selected':'')+'>ذهب فقط — 85 جم</option>'
+      + '<option value="silver"'+(S.st.nisabBasis==='silver'?' selected':'')+'>فضة فقط — 595 جم</option></select>';
+    h += '<p class="hint">وفق قول المجامع المعاصرة (مجمع الفقه برابطة العالم الإسلامي، اللجنة الدائمة 13/444): نصاب النقود أدنى النصابين من ذهب (85 جم) أو فضة (595 جم)، والفضة أرخص بكثير فعمليًا النصاب قيمة الفضة. ملاحظة: دار الإفتاء المصرية تعتبر نصاب النقود قيمة 85 جم عيار 21.</p>';
   } else {
     h += '<label>النصاب ('+cur()+')</label><input inputmode="decimal" id="st_manualNisab" value="'+esc(S.st.manualNisab)+'">';
   }
-  h += '<div class="facts">'+fact('النصاب الحالي', c.hasNisab?fmt(c.nisab)+' '+cur():'غير محدد')+'</div>';
+  h += '<div class="facts">'+fact('النصاب الحالي', c.hasNisab?fmt(c.nisab)+' '+cur():'غير محدد')+(S.st.mode==='gold'&&c.silverPriceUsed!=null?fact('سعر جرام الفضة (لحظي)', fmt(c.silverPriceUsed)+' '+cur()):'')+'</div>';
   h += '<label>تاريخ بلوغ المال النصاب</label>'+datePickerHtml('st_hawlStart', S.st.hawlStart);
   h += '<div id="hawlInfo">'+hawlInfoHtml()+'</div>';
   h += '<p class="hint">بعد سنة هجرية كاملة من التاريخ ده تجب الزكاة. اختر اليوم والشهر والسنة من القوائم. ولو حددت تاريخ امتلاك لكل بند، فحول كل بند بيتحسب من تاريخه هو.</p>';
@@ -1001,7 +1103,7 @@ function editBtn(kind, id){
 }
 function viewAbout(){
   let h = '<div class="card"><h2>ما هي الزكاة؟</h2>'
-    + '<p style="font-size:14.5px;margin:6px 0">الزكاة فريضة مالية فرضها الله على المسلم، وهي قدرٌ معلوم من المال يُخرَج لمستحقيه بشروط مخصوصة. في هذا التطبيق: ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك)، بعد بلوغ النصاب (٨٥ جرام ذهب تقريبًا) ومرور حول هجري كامل.</p>'
+    + '<p style="font-size:14.5px;margin:6px 0">الزكاة فريضة مالية فرضها الله على المسلم، وهي قدرٌ معلوم من المال يُخرَج لمستحقيه بشروط مخصوصة. في هذا التطبيق: ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك)، بعد بلوغ النصاب (حسب أساس النصاب في الإعدادات: أدنى قيمتي 85 جم ذهب أو 595 جم فضة، أو أحدهما) ومرور حول هجري كامل.</p>'
     + '<p style="font-size:14.5px;margin:6px 0">والزكاة في اللغة تعني النماء والطهارة والبركة، فهي تطهّر المال وتنمّيه.</p></div>';
   h += '<div class="card"><h2>مكانتها في الإسلام</h2>'
     + '<p style="font-size:14.5px;margin:6px 0">الزكاة ركنٌ من أركان الإسلام الخمسة، وقرنها الله بالصلاة في مواضع كثيرة من القرآن.</p>'
@@ -1023,6 +1125,22 @@ function viewAbout(){
     + '<li><b>الغارمون:</b> المدينون العاجزون عن سداد ديونهم.</li>'
     + '<li><b>في سبيل الله:</b> الجهاد في سبيل الله وما يعين عليه.</li>'
     + '<li><b>ابن السبيل:</b> المسافر المنقطع عن ماله ولو كان غنيًا في بلده.</li>'
+    + '</ul></div>';
+  h += '<div class="card"><h2>من لا تجوز لهم الزكاة؟</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">لا تجوز الزكاة بإجماع العلماء لـ:</p>'
+    + '<ul class="about-list">'
+    + '<li><b>الوالدان والأجداد، والأولاد والأحفاد:</b> لأن نفقتهم واجبة عليك.</li>'
+    + '<li><b>الزوجة:</b> لا تُعطى من زكاة زوجها، لأن نفقتها واجبة عليه.</li>'
+    + '<li><b>الغني والقوي المكتسب:</b> من يكفيه ماله أو كسبه، إلا إن كان عاملًا عليها أو غارمًا أو ابن سبيل.</li>'
+    + '<li><b>آل بيت النبي ﷺ:</b> من بني هاشم وبني المطلب.</li>'
+    + '<li><b>غير المسلم:</b> إلا من سهم المؤلفة قلوبهم.</li>'
+    + '</ul>'
+    + '<p style="font-size:14.5px;margin:6px 0">ويجوز للزوجة أن تدفع زكاتها إلى زوجها الفقير، ويجوز دفعها لسائر الأقارب الفقراء (كالإخوة والأخوات والأعمام والعمات) — ولصاحبها أجران: أجر الصدقة وأجر الصلة.</p></div>';
+  h += '<div class="card"><h2>زكاة المال وزكاة الفطر — فرق مهم</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">هذا التطبيق لزكاة المال فقط، وهي غير زكاة الفطر:</p>'
+    + '<ul class="about-list">'
+    + '<li><b>زكاة المال:</b> على الثروة — 2.5% من المال الزكوي بعد بلوغ النصاب وتمام الحول الهجري.</li>'
+    + '<li><b>زكاة الفطر:</b> على الأشخاص — صاع من غالب قوت البلد عن كل فرد، تجب بغروب شمس آخر يوم من رمضان وتُخرج قبل صلاة عيد الفطر.</li>'
     + '</ul></div>';
   h += '<div class="card"><h2>ثمراتها وأهميتها</h2>'
     + '<ul class="about-list">'
@@ -1054,7 +1172,7 @@ function viewPrivacy(){
     + '<ul class="about-list">'
     + '<li><b>Supabase:</b> لتسجيل الدخول وحفظ بياناتك.</li>'
     + '<li><b>jsDelivr:</b> لتحميل مكتبة Supabase البرمجية التي يعمل بها التطبيق.</li>'
-    + '<li><b>Coinbase وcurrency-api:</b> لجلب أسعار الذهب والعملات العامة فقط — ولا يُرسل إليها أي بيانات شخصية.</li>'
+    + '<li><b>Coinbase وcurrency-api وgold-api:</b> لجلب أسعار الذهب والفضة والعملات العامة فقط — ولا يُرسل إليها أي بيانات شخصية.</li>'
     + '</ul></div>';
   h += '<div class="card"><h2>التخزين المحلي في متصفحك</h2>'
     + '<p style="font-size:14.5px;margin:6px 0">يحفظ التطبيق في متصفحك أسعار العملات فقط، ولا توجد أي بيانات شخصية في التخزين المحلي.</p></div>';
@@ -1154,7 +1272,7 @@ function render(){
       + '</form>'
       + (isLogin?'<div style="margin-top:10px"><button class="btn ghost" id="forgot" type="button">نسيت كلمة السر؟ أرسل لينك إعادة التعيين</button></div>':'<p class="hint center">بإنشائك حسابًا بتوافق إن التطبيق أداة مساعدة للأفراد، ومش فتوى.</p><p class="hint center">بعد التسجيل ممكن يوصلك إيميل تأكيد — افتحه عشان تفعّل حسابك.</p>')
       + '</div>'
-      + '<div class="card"><h2>إزاي بيحسب؟</h2><p class="hint" style="font-size:13.5px">الزكاة ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك) بعد ما يبلغ النصاب (٨٥ جرام ذهب تقريبًا) ويعدّي عليه حول هجري. أسعار العملات والذهب بتتجاب لحظيًا من مصادر عامة وهي مرجعية مش سعر بنك أو صايغ.</p></div>'
+      + '<div class="card"><h2>إزاي بيحسب؟</h2><p class="hint" style="font-size:13.5px">الزكاة ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك) بعد ما يبلغ النصاب (حسب أساس النصاب في الإعدادات) ويعدّي عليه حول هجري. أسعار العملات والذهب والفضة بتتجاب لحظيًا من مصادر عامة وهي مرجعية مش سعر بنك أو صايغ.</p></div>'
       + '<p class="foot">زكاتي · أداة توعوية للأفراد، وليست فتوى. لحالتك الخاصة راجع عالمًا أو دار الإفتاء.</p>'
       + '<p class="center"><button class="linkbtn" id="privacyLink" type="button">الخصوصية وحماية البيانات</button></p>'
       + (S.showPrivacy ? '<div class="overlay"><div class="sheet"><div style="margin-bottom:10px"><button class="btn" id="privacyClose" type="button" style="background:#fff;color:var(--ink)">✕ إغلاق</button></div>'+viewPrivacy()+'</div></div>' : '')
@@ -1233,6 +1351,10 @@ function bindAssetForm(p, fkey, ekey){
   on(p+'_grams','input', e=>{F().grams=e.target.value;});
   on(p+'_ccy','change', e=>{F().ccy=e.target.value;});
   on(p+'_amount','input', e=>{F().amount=e.target.value;});
+  on(p+'_goldPurpose','change', e=>{F().goldPurpose=e.target.value;});
+  on(p+'_collectible','change', e=>{F().collectible=e.target.value;});
+  on(p+'_investPurpose','change', e=>{F().investPurpose=e.target.value; render();});
+  on(p+'_total','input', e=>{F().totalBalance=e.target.value;});
   // سؤال بداية الحول: «نعم» تعني اليوم تلقائيًا وتخفي القوائم، و«لا»
   // تُظهرها (معبأة بالتاريخ الحالي إن وُجد) لاختيار التاريخ الفعلي.
   document.querySelectorAll('input[name="'+p+'_hawlToday"]').forEach(r=>r.addEventListener('change', ()=>{
@@ -1277,19 +1399,23 @@ function bindAssetForm(p, fkey, ekey){
     let rec;
     if (f.kind==='gold'){
       const g=num(f.grams || domVal(p+'_grams')); if(g<=0) return;
-      rec = { id:S[ekey]||uid(), kind:'gold', name:(f.name || domVal(p+'_name') || '').trim()||('ذهب عيار '+f.karat), amount:0, grams:g, karat:num(f.karat)||21, ownedDate };
+      rec = { id:S[ekey]||uid(), kind:'gold', name:(f.name || domVal(p+'_name') || '').trim()||('ذهب عيار '+f.karat), amount:0, grams:g, karat:num(f.karat)||21, ownedDate, goldPurpose: f.goldPurpose||'save' };
       f.name=''; f.grams='';
     } else {
       const a=num(f.amount || domVal(p+'_amount')); if(a<=0) return;
       rec = { id:S[ekey]||uid(), kind:f.kind, name:(f.name || domVal(p+'_name') || '').trim()||kindOf(f.kind).label, amount:a, ccy:f.ccy, ownedDate };
-      f.name=''; f.amount='';
+      if (f.kind==='owed') rec.collectible = f.collectible||'sure';
+      if (f.kind==='invest') rec.investPurpose = f.investPurpose||'trade';
+      if (f.kind==='debt'){ const tb=num(f.totalBalance || domVal(p+'_total')); if (tb>0) rec.totalBalance = tb; }
+      f.name=''; f.amount=''; f.totalBalance='';
     }
+    f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade';
     if (S[ekey]) S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
     else S.assets = [...S.assets, rec];
     S[ekey]=null; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true;
     render(); scheduleSave();
   });
-  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true; render(); });
+  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true; f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade'; f.totalBalance=''; render(); });
 }
 
 function bindApp(){
@@ -1311,6 +1437,7 @@ function bindApp(){
       const isSav = SAV_KINDS.includes(it.kind);
       const f = isSav ? S.fsv : S.fpr;
       f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||''; f.ownedDatePick=null;
+      f.goldPurpose=it.goldPurpose||'save'; f.collectible=it.collectible||'sure'; f.investPurpose=it.investPurpose||'trade'; f.totalBalance=it.totalBalance!=null&&it.totalBalance!==''?String(it.totalBalance):'';
       // تعبئة سؤال بداية الحول من التاريخ المحفوظ: تاريخ اليوم يعني «نعم»،
       // وتاريخ في الماضي يعني «لا» مع تعبئة القوائم منه، وبلا تاريخ يعني
       // «لا» بقوائم فارغة — فلا يُضبط تاريخ بصمت عند التعديل.
@@ -1377,6 +1504,7 @@ function bindApp(){
   if (S.tab==='set'){
     on('st_base','change', e=>{S.st.base=e.target.value; syncFormCcy(); render(); scheduleSave();});
     on('st_mode','change', e=>{S.st.mode=e.target.value; render(); scheduleSave();});
+    on('st_nisabBasis','change', e=>{S.st.nisabBasis=e.target.value; render(); scheduleSave();});
     on('st_karat','change', e=>{S.st.karat=e.target.value; render(); scheduleSave();});
     on('st_grams','input', e=>{S.st.grams=e.target.value; scheduleSave();});
     on('st_goldPrice','input', e=>{S.st.goldPrice=e.target.value; scheduleSave();});
