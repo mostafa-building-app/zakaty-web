@@ -104,6 +104,8 @@ input:focus,select:focus{outline:2px solid var(--gold-soft);border-color:var(--g
 .verse .ref{font-size:12px;color:var(--sub);display:block;margin-top:4px}
 .about-list{margin:8px 0;padding-right:18px}
 .about-list li{margin:6px 0;font-size:14.5px}
+.overlay{position:fixed;inset:0;background:rgba(32,36,43,.55);z-index:50;overflow-y:auto;padding:18px 10px 40px}
+.overlay .sheet{max-width:640px;margin:0 auto}
 .skel{border-radius:12px;background:linear-gradient(90deg,#ece5d8 25%,#f7f2e9 50%,#ece5d8 75%);background-size:200% 100%;animation:shim 1.4s linear infinite}
 @keyframes shim{to{background-position:-200% 0}}
 @media (max-width:520px){
@@ -203,6 +205,7 @@ let S = {
                              // بطاقة خطأ مع زر إعادة محاولة بدل الملخص الفارغ.
   authMode: 'login',         // login | signup
   authBusy: false, authErr: '', authMsg: '',
+  showPrivacy: false,        // نافذة الخصوصية فوق شاشة الدخول (قبل إنشاء حساب)
   tab: 'sum',
   st: {...DEFAULT_SETTINGS},
   incomes: [], assets: [], pays: [],
@@ -774,7 +777,7 @@ async function signOut(){
 /* ---------- العرض ---------- */
 function tabsBar(){
   const tabs = [
-    ['sum','الملخص'],['sav','المدخرات'],['prop','الممتلكات'],['pay','دفعات الزكاة'],['about','عن الزكاة'],['set','الإعدادات']
+    ['sum','الملخص'],['sav','المدخرات'],['prop','الممتلكات'],['pay','دفعات الزكاة'],['about','عن الزكاة'],['set','الإعدادات'],['priv','الخصوصية']
   ];
   return '<div class="tabs">'+tabs.map(([v,l])=>'<button data-tab="'+v+'" class="'+(S.tab===v?'on':'')+'">'+l+'</button>').join('')+'</div>';
 }
@@ -1035,6 +1038,37 @@ function viewAbout(){
     + '<p class="hint" style="margin-top:12px">هذا التطبيق أداة توعوية تساعدك على الحساب، وليس فتوى. وللحالات الخاصة (الديون، التجارة، ذهب الاستعمال) راجع عالمًا أو دار الإفتاء.</p></div>';
   return h;
 }
+function viewPrivacy(){
+  let h = '<div class="card"><h2>الخصوصية وحماية البيانات</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">بياناتك المالية بيانات حساسة، وهذا التطبيق مصمم بحيث لا يراها أحد غيرك. هذه الصفحة توضح بصراحة: ما الذي نجمعه، وأين يُحفظ، ومن يمكنه رؤيته.</p></div>';
+  h += '<div class="card"><h2>ما البيانات التي نجمعها؟</h2>'
+    + '<ul class="about-list">'
+    + '<li><b>البريد الإلكتروني وكلمة المرور:</b> عند إنشاء حساب، وتُدار عبر خدمة Supabase Auth. كلمة المرور تُحفظ مشفّرة لدى Supabase ولا تظهر في التطبيق أبداً.</li>'
+    + '<li><b>بيانات الزكاة التي تدخلها بنفسك:</b> المدخرات والممتلكات ودفعات الزكاة والإعدادات، وتُحفظ في صف واحد خاص بك في قاعدة بيانات التطبيق.</li>'
+    + '</ul></div>';
+  h += '<div class="card"><h2>من يمكنه رؤية بياناتك؟</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">أنت فقط، بعد تسجيل الدخول. كل مستخدم يرى بياناته هو وحده، ولا يمكن لأي مستخدم رؤية بيانات مستخدم آخر، وأي طلب للبيانات بدون تسجيل دخول يُرفض. لا نبيع بياناتك ولا نشاركها مع أي طرف.</p></div>';
+  h += '<div class="card"><h2>أين تُحفظ البيانات؟</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">على خوادم Supabase، وهي الخدمة التي تدير حسابات المستخدمين وتخزين البيانات في هذا التطبيق.</p></div>';
+  h += '<div class="card"><h2>أطراف ثالثة يتواصل معها التطبيق</h2>'
+    + '<ul class="about-list">'
+    + '<li><b>Supabase:</b> لتسجيل الدخول وحفظ بياناتك.</li>'
+    + '<li><b>jsDelivr:</b> لتحميل مكتبة Supabase البرمجية التي يعمل بها التطبيق.</li>'
+    + '<li><b>Coinbase وcurrency-api:</b> لجلب أسعار الذهب والعملات العامة فقط — ولا يُرسل إليها أي بيانات شخصية.</li>'
+    + '</ul></div>';
+  h += '<div class="card"><h2>التخزين المحلي في متصفحك</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">يحفظ التطبيق في متصفحك أسعار العملات فقط، ولا توجد أي بيانات شخصية في التخزين المحلي.</p></div>';
+  h += '<div class="card"><h2>لا إعلانات ولا تتبع</h2>'
+    + '<p style="font-size:14.5px;margin:6px 0">لا توجد في التطبيق إعلانات ولا أدوات تتبع ولا تحليلات تتابع استخدامك.</p></div>';
+  h += '<div class="card"><h2>بياناتك تحت سيطرتك</h2>'
+    + '<ul class="about-list">'
+    + '<li>تقدر تمسح كل بياناتك من الإعدادات (زر «مسح كل بياناتي من الحساب»).</li>'
+    + '<li>تقدر تنزّل نسخة احتياطية من بياناتك من الإعدادات — النسخة فيها كل بياناتك، فاحتفظ بها في مكان آمن.</li>'
+    + '</ul>'
+    + '<p class="hint" style="margin-top:12px">ملاحظة: تأكيد البريد الإلكتروني غير مفعّل حالياً عند إنشاء الحساب، وقد نفعّله لاحقاً.</p>'
+    + '<div style="margin-top:12px"><button class="btn" id="gotoCalc">احسب زكاتك</button></div></div>';
+  return h;
+}
 function delBtn(kind, id){
   const key = kind+':'+id;
   if (S.delConfirm===key) return '<button class="btn danger small" data-delgo="'+key+'">تأكيد الحذف</button>';
@@ -1122,12 +1156,18 @@ function render(){
       + '</div>'
       + '<div class="card"><h2>إزاي بيحسب؟</h2><p class="hint" style="font-size:13.5px">الزكاة ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك) بعد ما يبلغ النصاب (٨٥ جرام ذهب تقريبًا) ويعدّي عليه حول هجري. أسعار العملات والذهب بتتجاب لحظيًا من مصادر عامة وهي مرجعية مش سعر بنك أو صايغ.</p></div>'
       + '<p class="foot">زكاتي · أداة توعوية للأفراد، وليست فتوى. لحالتك الخاصة راجع عالمًا أو دار الإفتاء.</p>'
+      + '<p class="center"><button class="linkbtn" id="privacyLink" type="button">الخصوصية وحماية البيانات</button></p>'
+      + (S.showPrivacy ? '<div class="overlay"><div class="sheet"><div style="margin-bottom:10px"><button class="btn" id="privacyClose" type="button" style="background:#fff;color:var(--ink)">✕ إغلاق</button></div>'+viewPrivacy()+'</div></div>' : '')
       + '</div>';
     document.getElementById('swLogin').addEventListener('click', ()=>{S.authMode='login';S.authErr='';S.authMsg='';render();});
     document.getElementById('swSignup').addEventListener('click', ()=>{S.authMode='signup';S.authErr='';S.authMsg='';render();});
     document.getElementById('authForm').addEventListener('submit', isLogin?doLogin:doSignup);
     const fg = document.getElementById('forgot');
     if (fg) fg.addEventListener('click', doReset);
+    const pl = document.getElementById('privacyLink');
+    if (pl) pl.addEventListener('click', ()=>{ S.showPrivacy=true; render(); });
+    const pc = document.getElementById('privacyClose');
+    if (pc) pc.addEventListener('click', ()=>{ S.showPrivacy=false; render(); });
     return;
   }
   // view === 'app'
@@ -1151,6 +1191,7 @@ function render(){
   else if (S.tab==='prop') body = viewProperties();
   else if (S.tab==='pay') body = viewPays();
   else if (S.tab==='about') body = viewAbout();
+  else if (S.tab==='priv') body = viewPrivacy();
   else body = viewSettings();
   app.innerHTML = '<div class="wrap">'
     + hawlBanner
@@ -1160,7 +1201,7 @@ function render(){
     + '<div class="ratebar"><span>'+rateStatusText()+'</span><button class="linkbtn" id="refreshBtn">تحديث الأسعار</button></div>'
     + tabsBar()
     + body
-    + '<div class="callout note"><b>ملاحظات</b>بياناتك محفوظة على حسابك ومتزامنة بين أجهزتك. أسعار العملات والذهب من مصادر عامة مرجعية، مش سعر بنك أو صايغ. الحساب أداة مساعدة، ولو عندك حالة خاصة (دين، تجارة، ذهب استخدام) راجع عالمًا أو دار الإفتاء.</div>'
+    + '<div class="callout note"><b>ملاحظات</b>بياناتك محفوظة على حسابك ومتزامنة بين أجهزتك. أسعار العملات والذهب من مصادر عامة مرجعية، مش سعر بنك أو صايغ. الحساب أداة مساعدة، ولو عندك حالة خاصة (دين، تجارة، ذهب استخدام) راجع عالمًا أو دار الإفتاء. <button class="linkbtn" id="gotoPrivacy" type="button">اقرأ سياسة الخصوصية</button></div>'
     + '<p class="foot">الزكاة = ٢٫٥٪ من الصافي الخاضع بعد بلوغ النصاب ومرور حول هجري.</p>'
     + '</div>';
   bindApp();
@@ -1286,6 +1327,7 @@ function bindApp(){
     setTimeout(()=>{ const f=document.querySelector('.card input, .card select'); if(f) f.focus(); window.scrollTo(0,0); }, 0);
   }));
   const on = (id, ev, fn) => { const el=document.getElementById(id); if(el) el.addEventListener(ev, fn); };
+  on('gotoPrivacy','click', ()=>{ S.tab='priv'; render(); window.scrollTo(0,0); });
 
   if (S.tab==='sum'){
     on('baseSel','change', e=>{ S.st.base=e.target.value; syncFormCcy(); render(); scheduleSave(); });
@@ -1327,6 +1369,9 @@ function bindApp(){
     on('cancelEditPay','click', ()=>{ S.editPay=null; S.fp.to=''; S.fp.amount=''; render(); });
   }
   if (S.tab==='about'){
+    on('gotoCalc','click', ()=>{ S.tab='sum'; render(); window.scrollTo(0,0); });
+  }
+  if (S.tab==='priv'){
     on('gotoCalc','click', ()=>{ S.tab='sum'; render(); window.scrollTo(0,0); });
   }
   if (S.tab==='set'){
@@ -1377,7 +1422,7 @@ async function boot(){
     const had = !!S.session, has = !!session;
     S.session = session;
     if (!had && has){ S.view='app'; render(); await firstLoad(); syncFormCcy(); render(); refreshRates(false); }
-    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; S.loadError=''; render(); }
+    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.showPrivacy=false; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; S.loadError=''; render(); }
   });
   document.addEventListener('focusout', ()=>setTimeout(flushDeferredRender, 50));
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && S.session) refreshRates(false); });
