@@ -194,9 +194,13 @@ const DEFAULT_SETTINGS = { base:'EGP', karat:'24', mode:'gold', goldPrice:'', gr
 let S = {
   session: null,
   view: 'loading',           // loading | auth | app | recovery
-  dataLoaded: false,         // أول تحميل لبيانات الحساب اكتمل؟ لحد ما يكتمل،
+  dataLoaded: false,         // أول تحميل لبيانات الحساب اكتمل بنجاح؟ لحد ما ينجح،
                              // التطبيق بيعرض شاشة التحميل بدل أرقام صفرية
-                             // ورسالة "ما بلغش النصاب" المضللة.
+                             // ورسالة "ما بلغش النصاب" المضللة. الفشل لا يضبطه
+                             // أبدًا (كان الـ finally يضبطه حتى مع الفشل،
+                             // فكان أي رسم بعده يعرض الملخص فارغًا).
+  loadError: '',            // رسالة خطأ التحميل بعد استنفاد المحاولات؛ تظهر
+                             // بطاقة خطأ مع زر إعادة محاولة بدل الملخص الفارغ.
   authMode: 'login',         // login | signup
   authBusy: false, authErr: '', authMsg: '',
   tab: 'sum',
@@ -413,31 +417,70 @@ function calc(){
 }
 
 /* ---------- التخزين السحابي ---------- */
-async function loadState(){
-  const { data, error } = await sb.from('user_state').select('data').eq('user_id', S.session.user.id).maybeSingle();
-  if (error){ console.error(error); return; }
-  if (data && data.data){
-    const d = data.data;
-    S.st = {...DEFAULT_SETTINGS, ...(d.settings||{})};
-    // قيم قديمة غير صالحة (مثل سنة 0002 من نسخة سابقة) تُمسح حتى لا تعرض
-    // تواريخ هجرية بلا معنى؛ القيم الصالحة تبقى كما هي.
-    if (S.st.hawlStart && !validPastDate(S.st.hawlStart)) S.st.hawlStart='';
-    S.incomes = Array.isArray(d.incomes)?d.incomes:[];
-    S.assets = Array.isArray(d.assets)?d.assets:[];
-    S.assets.forEach(a=>{ if (a && a.ownedDate && !validPastDate(a.ownedDate)) a.ownedDate=''; });
-    S.pays = Array.isArray(d.pays)?d.pays:[];
-  }
+// ترجع true بس لما ينجح الجلب فعلًا (صف موجود أو مفيش صف — حساب جديد فاضي
+// فعلًا). ترجع false لو الجلب فشل (خطأ من السحابة) أو رمى استثناء أو
+// اتغيرت الجلسة أثناء الانتظار، من غير ما تطبّق نتيجة قديمة على جلسة جديدة.
+async function loadState(uid){
+  try{
+    if (!S.session || (uid && S.session.user.id !== uid)) return false;
+    const { data, error } = await sb.from('user_state').select('data').eq('user_id', S.session.user.id).maybeSingle();
+    if (error){ console.error(error); return false; }
+    // لو اتغيرت الجلسة أثناء الانتظار (خروج ودخول سريع)، النتيجة دي قديمة:
+    // ما نطبقهاش على الجلسة الجديدة، والتحميل الجديد هو اللي يقرر.
+    if (!S.session || (uid && S.session.user.id !== uid)) return false;
+    if (data && data.data){
+      const d = data.data;
+      S.st = {...DEFAULT_SETTINGS, ...(d.settings||{})};
+      // قيم قديمة غير صالحة (مثل سنة 0002 من نسخة سابقة) تُمسح حتى لا تعرض
+      // تواريخ هجرية بلا معنى؛ القيم الصالحة تبقى كما هي.
+      if (S.st.hawlStart && !validPastDate(S.st.hawlStart)) S.st.hawlStart='';
+      S.incomes = Array.isArray(d.incomes)?d.incomes:[];
+      S.assets = Array.isArray(d.assets)?d.assets:[];
+      S.assets.forEach(a=>{ if (a && a.ownedDate && !validPastDate(a.ownedDate)) a.ownedDate=''; });
+      S.pays = Array.isArray(d.pays)?d.pays:[];
+    }
+    return true;
+  }catch(e){ console.error(e); return false; }
 }
 // أول تحميل بعد الدخول: بيانات الحساب من السحابة، ولو مفيش أسعار محفوظة
 // محاولة واحدة لجلبها (بحد أقصى 5 ثوانٍ) قبل أول رسم، عشان الملخص
 // ما يعرضش أصفار ورسالة "ما بلغش النصاب" قبل ما يعرف النصاب الحقيقي.
 // لو الجلب فشل أو اتأخر، العرض بيكمل بالحالة الفعلية (بلا أسعار) والأسعار
 // بتتحدث لما توصل.
+// مهم: dataLoaded لا تُضبط إلا لما ينجح الجلب فعلًا. قبل كده كان الـ finally
+// يضبطها حتى لو الجلب فشل، فأي رسم بعدها كان يعرض الملخص بأرقام صفرية
+// ورسالة "ما بلغش النصاب" كأن الحساب فاضي — وهو وميض الدخول اللي ظهر في
+// الاختبار الحي (فشل متقطع في الجلب عند الدخول). الفشل يُعاد تلقائيًا
+// مرتين، ولو فشل الكل تظهر بطاقة خطأ مع زر إعادة محاولة بدل الملخص الفارغ.
+// ولو اتغيرت الجلسة أثناء التحميل، النتيجة القديمة تُتجاهل. ولو فيه تحميل
+// شغال لنفس الجلسة، المتصل التاني يستنى نتيجته بدل تحميل موازي.
+let firstLoadPromise = null, firstLoadUid = null;
 async function firstLoad(){
-  try{ await loadState(); } finally { S.dataLoaded = true; }
-  if (!hasRates()){
-    await Promise.race([refreshRates(true), new Promise(r=>setTimeout(r,5000))]);
-  }
+  const uid = S.session && S.session.user.id;
+  if (firstLoadPromise && firstLoadUid === uid) return firstLoadPromise;
+  firstLoadPromise = (async () => {
+    firstLoadUid = uid;
+    S.dataLoaded = false; S.loadError = '';
+    let ok = false;
+    for (let attempt = 0; attempt < 3 && !ok; attempt++){
+      if (attempt > 0) await new Promise(r => setTimeout(r, attempt === 1 ? 400 : 1200));
+      if (!S.session || S.session.user.id !== uid) return false;
+      ok = await loadState(uid);
+    }
+    if (!ok){
+      if (!S.session || S.session.user.id !== uid) return false;
+      S.loadError = 'تعذر تحميل بياناتك. تحقق من الاتصال بالإنترنت وحاول تاني.';
+      return false;
+    }
+    if (!S.session || S.session.user.id !== uid) return false;
+    S.dataLoaded = true;
+    if (!hasRates()){
+      await Promise.race([refreshRates(true), new Promise(r=>setTimeout(r,5000))]);
+    }
+    return true;
+  })();
+  const mine = firstLoadPromise;
+  try { return await mine; } finally { if (firstLoadPromise === mine) { firstLoadPromise = null; firstLoadUid = null; } }
 }
 function scheduleSave(){
   if (!S.session) return;
@@ -1038,6 +1081,15 @@ function render(){
   if (S.view==='loading' || (S.view==='app' && !firstLoadReady())){
     // لسه أول تحميل ما اكتملش (بيانات الحساب أو الأسعار): شاشة تحميل،
     // مش ملخص بأرقام صفرية ورسالة "ما بلغش النصاب" قبل ما نعرف الحقيقة.
+    // ولو فشل الجلب بعد كل المحاولات، بطاقة خطأ مع زر إعادة محاولة —
+    // أبدًا مش ملخص فارغ كأن الحساب فاضي.
+    if (S.view==='app' && S.loadError){
+      app.innerHTML = '<div class="wrap"><header class="top"><div class="brand"><div class="moon">🌙</div><div><h1>زكاتي</h1><div class="who">حاسبة الزكاة ودفتر الحسابات</div></div></div></header>'
+        + '<div class="card"><h2>تعذر تحميل بياناتك</h2><p>'+esc(S.loadError)+'</p><p class="hint">بياناتك محفوظة على حسابك وما اتمسحتش — المشكلة في الاتصال بس.</p>'
+        + '<div style="margin-top:14px"><button class="btn" id="retryLoad">إعادة المحاولة</button></div></div></div>';
+      document.getElementById('retryLoad').addEventListener('click', async ()=>{ S.loadError=''; render(); await firstLoad(); syncFormCcy(); render(); });
+      return;
+    }
     app.innerHTML = skeletonHtml();
     return;
   }
@@ -1325,7 +1377,7 @@ async function boot(){
     const had = !!S.session, has = !!session;
     S.session = session;
     if (!had && has){ S.view='app'; render(); await firstLoad(); syncFormCcy(); render(); refreshRates(false); }
-    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; render(); }
+    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; S.loadError=''; render(); }
   });
   document.addEventListener('focusout', ()=>setTimeout(flushDeferredRender, 50));
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && S.session) refreshRates(false); });
