@@ -80,6 +80,12 @@ input:focus,select:focus{outline:2px solid var(--gold-soft);border-color:var(--g
   font-size:12.5px;padding:8px 14px;text-align:center;color:#7a5b12;
 }
 .err{color:var(--red);font-size:13px;margin:8px 0;font-weight:600}
+.hawlq{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:4px 0 8px;font-size:14.5px}
+.hawlq .q{font-weight:700}
+.hawlq label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:700}
+.hawlq input{width:auto;padding:0}
+.dpick{display:flex;gap:6px}
+.dpick select{flex:1;min-width:0;padding:11px 4px;text-align:center}
 .okmsg{color:var(--green);font-size:13px;margin:8px 0;font-weight:600}
 .ratebar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--sub);margin:0 2px 12px}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid #cbb;border-top-color:var(--gold);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px}
@@ -196,9 +202,10 @@ let S = {
   rates: { ts:0, date:'', usd:{} },
   ratePhase: 'idle', rateMsg: '',
   saveState: 'saved',        // saved | saving | error
-  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', ownedDateRaw:'' },
-  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', ownedDateRaw:'' },
+  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true },
+  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true },
   fp: { date: today(), to:'', amount:'', ccy:'EGP' },
+  fpDateErr: '',
   formErr: '',
   delConfirm: null,
   editSav: null, editProp: null, editPay: null,   // ids being edited in place
@@ -346,22 +353,47 @@ function calc(){
   const reached = hasNisab && net>=nisab;
   const dueProjected = reached ? Math.round(net*0.025*100)/100 : 0;
   const dueDate = hawlDueDate(S.st.hawlStart);
-  // حالة الحول: none = لم يحدد تاريخ بلوغ النصاب، pending = الحول لم يكتمل بعد، due = اكتمل الحول فتجب الزكاة
+  // حالة حول كل بند خاضع على حدة: تاريخ امتلاك البند هو الأساس، فإن لم
+  // يُحدد يُستخدم تاريخ بلوغ النصاب العام، فإن لم يُحدد أيضًا فالبند بلا
+  // تاريخ (متوقع لا مستحق). الديون تُخصم من المستحق أولًا، ثم المعلق، ثم
+  // بلا تاريخ — فيبقى الإجمالي كما كان: due+pending+nodate = dueProjected،
+  // وبدون تواريخ للبنود ومع تاريخ عام محدد تطابق الأرقام القديمة تمامًا.
+  const t = today();
+  let dueZak=0, pendZak=0, nodateZak=0, nextDueDate='';
+  S.assets.forEach(a=>{
+    if (kindOf(a.kind).zakat!=='yes') return;
+    const v = assetValue(a)||0;
+    const dd = a.ownedDate ? hawlDueDate(a.ownedDate) : dueDate;
+    if (!dd){ nodateZak+=v; return; }
+    if (t>=dd) dueZak+=v;
+    else { pendZak+=v; if (!nextDueDate || dd<nextDueDate) nextDueDate=dd; }
+  });
+  let rem = debts;
+  const netDue = Math.max(0, dueZak-rem); rem = Math.max(0, rem-dueZak);
+  const netPend = Math.max(0, pendZak-rem); rem = Math.max(0, rem-pendZak);
+  const netNodate = Math.max(0, nodateZak-rem);
+  const r2 = n => Math.round(n*0.025*100)/100;
+  const due = reached ? r2(netDue) : 0;
+  const pending = reached ? r2(netPend) : 0;
+  const nodate = reached ? r2(netNodate) : 0;
+  // حالة الحول العامة: none = لا تاريخ معروف أصلًا (أو لم يبلغ النصاب)،
+  // pending = كله معلّق بتاريخ معروف، due = كله مستحق، mixed = جزء مستحق
+  // وجزء معلّق.
   let hawlState = 'none';
   if (reached){
-    if (!S.st.hawlStart) hawlState = 'none';
-    else if (!dueDate) hawlState = 'none';
-    else if (today() >= dueDate) hawlState = 'due';
-    else hawlState = 'pending';
+    const hasDue = netDue>0, hasPend = netPend>0, hasNodate = netNodate>0;
+    if (hasDue && (hasPend||hasNodate)) hawlState='mixed';
+    else if (hasDue) hawlState='due';
+    else if (hasPend) hawlState='pending';
+    else hawlState='none';
   }
-  const due = hawlState==='due' ? dueProjected : 0;
   const yearPays = S.pays.filter(p=>!S.st.hawlStart || p.date>=S.st.hawlStart);
   const paid = yearPays.reduce((s,p)=>s+p.amount,0);
   const left = Math.max(0,due-paid), over=Math.max(0,paid-due);
   const missing = S.assets.filter(a=>assetValue(a)==null).length;
   const incSum = S.incomes.reduce((t,i)=>t+(incomeNow(i)||0),0);
   const incSumMissing = S.incomes.filter(i=>incomeNow(i)==null).length;
-  return { karatN, usedLive, goldPriceUsed, nisab, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate };
+  return { karatN, usedLive, goldPriceUsed, nisab, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, pending, nodate, pendingTotal: pending+nodate, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate, nextDueDate };
 }
 
 /* ---------- التخزين السحابي ---------- */
@@ -428,8 +460,11 @@ function flushDeferredRender(){
 /* ---------- الحول ---------- */
 function hawlInfoHtml(){
   if (S.hawlErr) return '<div class="err">'+esc(S.hawlErr)+'</div>';
-  if (!S.st.hawlStart) return '<p class="hint">لسه ما حددتش تاريخ بلوغ النصاب — الزكاة المعروضة متوقعة وليست مستحقة حتى تحدده ويمر حول هجري.</p>';
   const c = calc();
+  if (!S.st.hawlStart){
+    if (c.reached && c.due>0) return '<p class="hint">لسه ما حددتش تاريخ بلوغ النصاب العام — لكن عندك بنود بتاريخ امتلاك اكتمل حولها، فجزء من الزكاة مستحق الآن.</p>';
+    return '<p class="hint">لسه ما حددتش تاريخ بلوغ النصاب — الزكاة المعروضة متوقعة وليست مستحقة حتى تحدده ويمر حول هجري، أو حتى تحدد تاريخ امتلاك لكل بند ويمر حوله.</p>';
+  }
   let h = '<p class="hint">التاريخ المحفوظ: '+dateAr(S.st.hawlStart);
   if (c.dueDate) h += '<br>ميعاد الزكاة بعد سنة هجرية كاملة: '+dateAr(c.dueDate);
   return h + '</p>';
@@ -454,53 +489,87 @@ function validPastDate(v){
   if (dt.getTime() > now.getTime()) return '';
   return String(v).trim();
 }
-// حقول التاريخ الأصلية تطلق change أثناء الكتابة في بعض المتصفحات، فالالتزام
-// الفوري أثناء الكتابة يحفظ تواريخ جزئية أو سخيفة (مثل سنة 0002) ويعيد بناء
-// الصفحة فيضيّع بقية الكتابة. لذلك لا نلتزم أبدًا أثناء الكتابة: الالتزام
-// يكون عند الخروج من الحقل (blur) أو بعد توقف الكتابة 250ms، وأي كتابة
-// جديدة تلغي الالتزام المؤجل. onInput اختياري: يُستدعى مع كل ضغطة (مثلًا
-// لمسح خطأ قديم فور بدء التصحيح).
-function bindDateCommit(el, commit, onInput){
-  if (!el) return;
-  let t = null;
-  el.addEventListener('input', ()=>{ clearTimeout(t); t = null; if (onInput) onInput(el); });
-  el.addEventListener('change', ()=>{ clearTimeout(t); t = setTimeout(()=>commit(false), 250); });
-  el.addEventListener('blur', ()=>{ clearTimeout(t); commit(true); });
+/* ---------- قوائم منسدلة لاختيار التاريخ ---------- */
+// كل تواريخ التطبيق تُختار من قوائم منسدلة (يوم/شهر/سنة) بدل الكتابة اليدوية،
+// فلا يعود ممكنًا إدخال تاريخ مستحيل أو بصيغة خاطئة. القوائم الثلاث تجمّع
+// نفس السلسلة YYYY-MM-DD في حقل مخفي بنفس معرّف حقل التاريخ القديم، فيبقى
+// التخزين والتصدير والتحقق كما هي. الخيارات الفارغة «—» تعني بلا تاريخ.
+const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const THIS_YEAR = new Date().getFullYear();
+const FUTURE_DATE_ERR = 'التاريخ ده في المستقبل. اختر تاريخًا في الماضي.';
+const PARTIAL_DATE_ERR = 'أكمل التاريخ: اختر اليوم والشهر والسنة، أو اتركه فارغًا.';
+function dpParse(iso){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso||''));
+  return m ? { y:+m[1], m:+m[2], d:+m[3] } : { y:0, m:0, d:0 };
 }
-// يلتزم بتاريخ بلوغ النصاب عند الخروج من الحقل (أو بعد توقف الكتابة):
-// تاريخ صحيح فقط (انظر validPastDate). أثناء الكتابة لا يُحفظ شيء ولا
-// تُمسح القيمة المحفوظة. عند الالتزام بتاريخ غير صحيح يظهر خطأ عربي بجانب
-// الحقل فورًا — حتى قبل الخروج منه، حتى لا يبقى الرفض صامتًا — ويعود الحقل
-// للقيمة المحفوظة قبل ذلك عند الخروج منه فقط، فيقدر المستخدم يكمل الكتابة
-// والتصحيح. الخطأ يعيش في S.hawlErr فيظهر في كل إعادة رسم حتى يُدخل تاريخًا صحيحًا.
-function commitHawlStart(fromBlur){
-  const el = document.getElementById('st_hawlStart');
-  const v = el ? String(el.value||'').trim() : '';
-  let changed = false;
-  if (!v){
-    if (!fromBlur){ updateHawlInfo(); updateHeadline(); return; } // ما زال يكتب؛ الالتزام النهائي عند الخروج — ونعيد تأكيد العنوان للحالة المحفوظة
-    if (S.st.hawlStart !== '' || S.hawlErr){ S.st.hawlStart=''; S.hawlErr=''; updateHawlInfo(); updateHeadline(); scheduleSave(); changed = true; }
-  } else {
-    const ok = validPastDate(v);
-    if (!ok){
-      S.hawlErr='التاريخ ده مش صحيح. اكتب تاريخ ميلادي صحيح بين سنة 1900 و2100 وفي الماضي (يوم/شهر/سنة)، أو اختره من التقويم.';
-      updateHawlInfo(); // تحديث مباشر للعنصر فيظهر الخطأ من غير إعادة رسم كاملة
-      if (fromBlur){
-        if (el) el.value = S.st.hawlStart || '';
-        changed = true;
-      }
-    } else if (ok !== S.st.hawlStart || S.hawlErr){
-      S.st.hawlStart = ok; S.hawlErr=''; updateHawlInfo(); updateHeadline(); scheduleSave(); changed = true;
+function dpDaysIn(y, m){ return new Date(y, m, 0).getDate(); } // m: 1..12
+function dpDayOptions(max, sel){
+  let h = '<option value="">—</option>';
+  for (let d=1; d<=max; d++) h += '<option value="'+d+'"'+(d===sel?' selected':'')+'>'+d+'</option>';
+  return h;
+}
+function dpMonthOptions(sel){
+  let h = '<option value="">—</option>';
+  MONTHS_AR.forEach((n,i)=>{ h += '<option value="'+(i+1)+'"'+((i+1)===sel?' selected':'')+'>'+n+'</option>'; });
+  return h;
+}
+function dpYearOptions(sel){
+  let h = '<option value="">—</option>';
+  for (let y=THIS_YEAR; y>=1900; y--) h += '<option value="'+y+'"'+(y===sel?' selected':'')+'>'+y+'</option>';
+  return h;
+}
+// prefix هو معرّف الحقل المخفي الذي يجمع التاريخ (نفس معرّفات حقول التاريخ القديمة).
+function datePickerHtml(prefix, iso){
+  const p = dpParse(iso);
+  const maxDay = (p.y && p.m) ? dpDaysIn(p.y, p.m) : 31;
+  return '<div class="dpick">'
+    + '<select id="'+prefix+'_d" aria-label="اليوم">'+dpDayOptions(maxDay, p.d)+'</select>'
+    + '<select id="'+prefix+'_m" aria-label="الشهر">'+dpMonthOptions(p.m)+'</select>'
+    + '<select id="'+prefix+'_y" aria-label="السنة">'+dpYearOptions(p.y)+'</select>'
+    + '</div>'
+    + '<input type="hidden" id="'+prefix+'" value="'+esc(iso||'')+'">';
+}
+// قراءة القوائم الثلاث: value التاريخ المجمّع ('' إن لم يكتمل)، complete اكتملت
+// الاختيارات الثلاثة، partial اختير بعضها فقط.
+function dpRead(prefix){
+  const g = id => { const el=document.getElementById(id); return el ? el.value : ''; };
+  const d=g(prefix+'_d'), m=g(prefix+'_m'), y=g(prefix+'_y');
+  const set = [d,m,y].filter(Boolean).length;
+  if (set===0) return { value:'', complete:false, partial:false };
+  if (set<3) return { value:'', complete:false, partial:true };
+  return { value: y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'), complete:true, partial:false };
+}
+// ضبط خيارات اليوم حسب الشهر والسنة المختارين (فبراير 29 في السنة الكبيسة
+// فقط). لو اليوم المختار صار أكبر من أيام الشهر، يُضبط لآخر يوم فيه.
+function dpAdjustDays(prefix){
+  const dEl=document.getElementById(prefix+'_d'), mEl=document.getElementById(prefix+'_m'), yEl=document.getElementById(prefix+'_y');
+  if (!dEl||!mEl||!yEl) return;
+  const m=+mEl.value, y=+yEl.value;
+  const max = (m&&y) ? dpDaysIn(y,m) : 31;
+  const cur = +dEl.value || 0;
+  const keep = cur && cur<=max ? cur : (cur ? max : 0);
+  dEl.innerHTML = dpDayOptions(max, keep);
+}
+// ربط القوائم الثلاث: عند أي تغيير نضبط أيام الشهر ونجمّع التاريخ ونتحقق
+// منه، ثم نستدعي onCommit(value, err): value التاريخ الملتزَم به ('YYYY-MM-DD'
+// أو '' للمسح) أو null حين لا يُغيَّر شيء (اختيار غير مكتمل، أو تاريخ غير
+// صحيح)، وerr نص الخطأ العربي أو ''.
+function bindDatePicker(prefix, onCommit){
+  const els = [prefix+'_d', prefix+'_m', prefix+'_y'].map(id=>document.getElementById(id)).filter(Boolean);
+  if (!els.length) return;
+  els.forEach(el=>el.addEventListener('change', ()=>{
+    dpAdjustDays(prefix);
+    const r = dpRead(prefix);
+    const hid = document.getElementById(prefix);
+    if (!r.complete){
+      if (hid && !r.partial) hid.value='';
+      onCommit(r.partial ? null : '', '');
+      return;
     }
-  }
-  // تحديث مباشر لعنصري معلومات الحول والعنوان في نهاية كل مسارات الالتزام —
-  // بما فيها مسار «لا تغيير» (التاريخ نفسه محفوظ أصلًا) — فلا يبقى أي منهما
-  // على حالة قديمة بعد الحفظ، سواء جاء الالتزام من مؤقت توقف الكتابة أو من الخروج من الحقل أو من مسح التاريخ.
-  updateHawlInfo(); updateHeadline();
-  // إعادة رسم آمنة: أثناء الكتابة قد يكون التركيز ما زال في الحقل فيُؤجَّل
-  // الرسم؛ وعند الخروج يُنفَّذ فورًا (ومنها أي رسم مؤجل سابق).
-  if (changed) safeRender();
-  else if (fromBlur) flushDeferredRender();
+    const ok = validPastDate(r.value);
+    if (hid) hid.value = ok || '';
+    onCommit(ok || null, ok ? '' : FUTURE_DATE_ERR);
+  }));
 }
 function daysUntil(iso){
   const d = new Date((iso||'')+'T00:00:00');
@@ -537,6 +606,7 @@ function exportCSV(){
   L.push('النصاب,'+(c.hasNisab?c.nisab:''));
   L.push('الزكاة المتوقعة,'+c.dueProjected);
   L.push('الزكاة المستحقة,'+c.due);
+  L.push('الزكاة المعلقة (لم يحل حولها),'+c.pendingTotal);
   L.push('المدفوع,'+c.paid);
   L.push('المتبقي,'+c.left);
   L.push('');
@@ -658,17 +728,21 @@ function viewSummary(){
     + fact('النصاب', c.hasNisab ? fmt(c.nisab)+' '+cur() : 'لسه ما حددتوش')
     + (S.st.mode==='gold'&&c.hasNisab ? fact('سعر جرام الذهب عيار '+fmt(c.karatN)+(c.usedLive?' (لحظي)':' (احتياطي يدوي)'), fmt(c.goldPriceUsed)+' '+cur()) : '')
     + fact('المدفوع', fmt(c.paid)+' '+cur())
-    + (c.reached && c.hawlState!=='due'
+    + (c.reached && c.due===0
         ? fact('المتوقعة عند حلول الحول', fmt(c.dueProjected)+' '+cur())
-        : fact(c.over>0?'زيادة عن المستحق':'المتبقي', fmt(c.over>0?c.over:c.left)+' '+cur()))
-    + factBig(c.hawlState==='due' ? 'الزكاة المستحقة' : (c.reached ? 'الزكاة المتوقعة (ليست مستحقة بعد)' : 'الزكاة المستحقة'), fmt(c.hawlState==='due' ? c.due : (c.reached ? c.dueProjected : 0))+' '+cur())
+        : c.reached && c.pendingTotal>0
+          ? fact('المتوقعة (معلّقة)', fmt(c.pendingTotal)+' '+cur())
+          : '')
+    + (c.due>0 ? fact(c.over>0?'زيادة عن المستحق':'المتبقي', fmt(c.over>0?c.over:c.left)+' '+cur()) : '')
+    + factBig(c.due>0 ? 'الزكاة المستحقة' : (c.reached ? 'الزكاة المتوقعة (ليست مستحقة بعد)' : 'الزكاة المستحقة'), fmt(c.due>0 ? c.due : (c.reached ? c.dueProjected : 0))+' '+cur())
     + '</div>';
   if (S.st.mode==='gold' && c.hasNisab && S.rates.ts)
     h += '<p class="hint">محسوبة بسعر جرام الذهب عيار '+fmt(c.karatN)+': '+fmt(c.goldPriceUsed)+' '+cur()+' (آخر تحديث للأسعار: '+esc(new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}))+').</p>';
   if (!c.hasNisab) h += '<div class="callout warn"><b>حدّد النصاب الأول</b>التطبيق بيجيب سعر الذهب تلقائيًا. لو الإنترنت واقع، ادخل سعر الجرام احتياطي في الإعدادات.</div>';
   else if (!c.reached) h += '<div class="callout note"><b>مالك ما بلغش النصاب</b>الصافي الخاضع أقل من النصاب، فمفيش زكاة مستحقة حاليًا.</div>';
   else if (c.hawlState==='none') h += '<div class="callout warn"><b>الزكاة دي متوقعة، مش مستحقة لسه</b>لازم تحدد تاريخ بلوغ المال النصاب، وبعد سنة هجرية كاملة تجب الزكاة.</div><div style="margin-top:10px"><button class="btn ghost" id="gotoHawl">تحديد تاريخ بلوغ النصاب</button></div>';
-  else if (c.hawlState==='pending') h += '<div class="callout note"><b>الحول لم يكتمل بعد</b>الزكاة المتوقعة '+fmt(c.dueProjected)+' '+cur()+'، وتستحق في '+dateAr(c.dueDate)+'.</div>';
+  else if (c.hawlState==='pending') h += '<div class="callout note"><b>الحول لم يكتمل بعد</b>الزكاة المتوقعة '+fmt(c.dueProjected)+' '+cur()+'، وتستحق في '+dateAr(c.nextDueDate)+'.</div>';
+  else if (c.hawlState==='mixed') h += '<div class="callout ok"><b>جزء من الزكاة مستحق الآن وجزء معلّق</b>المستحق الآن '+fmt(c.due)+' '+cur()+'، والمعلّق '+fmt(c.pendingTotal)+' '+cur()+(c.nextDueDate?' يستحق في '+dateAr(c.nextDueDate):'')+(c.nodate>0?' — وبنود بلا تاريخ امتلاك تُحسب متوقعة حتى تحدد تاريخها.':'')+'</div>';
   else h += '<div class="callout ok"><b>الحول اكتمل</b>الزكاة مستحقة الآن.</div>';
   h += '</div>';
   h += '<div class="card"><h2>صورة عامة</h2><div class="facts">'
@@ -698,12 +772,21 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
     h += '<label>العملة</label><select id="'+p+'_ccy">'+ccyOptions(f.ccy)+'</select>';
     h += '<label>القيمة ('+ccyName(f.ccy)+')</label><input inputmode="decimal" id="'+p+'_amount" value="'+esc(f.amount)+'">';
   }
-  // حقل نصي لا حقل تاريخ أصلي: حقل التاريخ الأصلي يخفي الكتابة الجزئية
-  // (قيمته '' حتى يكتمل التاريخ)، فلا يرى معالج «إضافة» التاريخ غير الصحيح
-  // أبدًا ويُحفظ البند بلا تاريخ بصمت. الحقل النصي يعرض ما كُتب حرفيًا في
-  // الـ DOM، فيتحقق منه validPastDate عند الضغطة.
-  h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label><input type="text" inputmode="numeric" dir="ltr" style="text-align:left" id="'+p+'_ownedDate" placeholder="2025-12-02" maxlength="10" value="'+esc(ownedDateShown(f))+'">';
-  h += '<p class="hint">اكتب التاريخ بصيغة سنة-شهر-يوم (مثال: 2025-12-02). لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة.</p>';
+  // سؤال بداية الحول: «نعم» (الافتراضي عند الإضافة) تعني بداية الحول
+  // تاريخ الإضافة (اليوم) — وهو الشائع لمال مملوك من زمان وسُبق تزكيته —
+  // فتختفي القوائم. «لا» تُظهر القوائم لاختيار تاريخ الامتلاك / بداية
+  // الحول الفعلي، وتركها فارغة يحفظ البند بلا تاريخ (فيعود لتاريخ بلوغ
+  // النصاب العام). القوائم تجمّع التاريخ في حقل مخفي بنفس المعرّف القديم.
+  h += '<label>بداية الحول للبند</label>'
+    + '<div class="hawlq"><span class="q">هل بداية الحول تاريخ الإضافة؟</span>'
+    + '<label><input type="radio" name="'+p+'_hawlToday" value="yes"'+(f.hawlToday?' checked':'')+'> نعم</label>'
+    + '<label><input type="radio" name="'+p+'_hawlToday" value="no"'+(!f.hawlToday?' checked':'')+'> لا</label></div>';
+  if (f.hawlToday){
+    h += '<p class="hint">بداية الحول = تاريخ الإضافة (اليوم: '+dateAr(today())+').</p>';
+  } else {
+    h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label>'+datePickerHtml(p+'_ownedDate', f.ownedDate);
+    h += '<p class="hint">اختر اليوم والشهر والسنة من القوائم. لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة، والزكاة عليه تستحق لما يحلّ حوله.</p>';
+  }
   h += '<div id="'+p+'_formErr"'+(S.formErr?' class="err"':'')+'>'+(S.formErr?esc(S.formErr):'')+'</div>';
   h += '<div style="margin-top:12px"><button class="btn" id="'+p+'_add">'+(S[ekey]?'حفظ التعديل':'إضافة')+'</button>'
     + (S[ekey] ? '<button class="btn ghost" id="'+p+'_cancel" type="button" style="margin-top:8px">إلغاء التعديل</button>' : '') + '</div>';
@@ -724,7 +807,8 @@ function assetEntryHtml(a, idx){
     + '<div style="display:flex;gap:6px;flex-shrink:0">'+editBtn('ast', a.id)+delBtn('ast', a.id)+'</div></div>';
 }
 function viewSavings(){
-  let h = assetFormHtml(S.fsv, SAV_KIND_OBJS, 'sv', 'editSav', 'أضف مدخرات', 'الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار.');
+  let h = '<div class="callout note"><b>تاريخ بداية الحول</b>لو مدخراتك عندك من زمان وسبق وزكّيت عليها قبل كده، فتاريخ إضافتها هنا هو بداية حولها الحالي — اختر «نعم» لسؤال بداية الحول. ولو أول مرة تزكّي عليها، أو عايز تحدد تاريخ امتلاكها الأصلي، اختر «لا» وحدد التاريخ من القوائم.</div>';
+  h += assetFormHtml(S.fsv, SAV_KIND_OBJS, 'sv', 'editSav', 'أضف مدخرات', 'الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار.');
   const items = S.assets.filter(a=>SAV_KINDS.includes(a.kind));
   h += '<div class="card"><h2>المدخرات ('+fmt(items.length)+')</h2>';
   if (!items.length) h += '<p class="hint">لسه مفيش مدخرات مسجلة.</p>';
@@ -747,7 +831,8 @@ function viewSavings(){
   return h;
 }
 function viewProperties(){
-  let h = assetFormHtml(S.fpr, PROP_KIND_OBJS, 'pr', 'editProp', 'أضف ممتلكات أو ديون', 'بضاعة التجارة خاضعة للزكاة بقيمتها، والسكن والعربية والأثاث للاستخدام غير خاضعة، والديون المستحقة عليك بتتخصم من المال الخاضع.');
+  let h = '<div class="callout note"><b>تاريخ بداية الحول</b>لو الممتلكات عندك من زمان وسبق وزكّيت عليها، فتاريخ إضافتها هو بداية حولها الحالي — اختر «نعم» لسؤال بداية الحول.</div>';
+  h += assetFormHtml(S.fpr, PROP_KIND_OBJS, 'pr', 'editProp', 'أضف ممتلكات أو ديون', 'بضاعة التجارة خاضعة للزكاة بقيمتها، والسكن والعربية والأثاث للاستخدام غير خاضعة، والديون المستحقة عليك بتتخصم من المال الخاضع.');
   const props = S.assets.filter(a=>a.kind==='home'||a.kind==='trade');
   h += '<div class="card"><h2>الممتلكات ('+fmt(props.length)+')</h2>';
   if (!props.length) h += '<p class="hint">لسه مفيش ممتلكات مسجلة.</p>';
@@ -765,15 +850,17 @@ function viewPays(){
   const c = calc();
   let h = '<div class="card"><h2>الزكاة وما دفعته منها</h2><div class="facts">'
     + fact('المستحقة', fmt(c.due)+' '+cur())
-    + (c.reached && c.hawlState!=='due' ? fact('المتوقعة', fmt(c.dueProjected)+' '+cur()) : '')
+    + (c.reached && c.due===0 && c.pendingTotal>0 ? fact('المتوقعة', fmt(c.dueProjected)+' '+cur())
+        : c.reached && c.pendingTotal>0 ? fact('المتوقعة (معلّقة)', fmt(c.pendingTotal)+' '+cur()) : '')
     + fact('المدفوع', fmt(c.paid)+' '+cur())
-    + fact(c.hawlState==='due' ? (c.over>0?'زيادة':'المتبقي') : 'مدفوع مقدماً', fmt(c.hawlState==='due' ? (c.over>0?c.over:c.left) : c.paid)+' '+cur())
+    + fact(c.due>0 ? (c.over>0?'زيادة':'المتبقي') : 'مدفوع مقدماً', fmt(c.due>0 ? (c.over>0?c.over:c.left) : c.paid)+' '+cur())
     + '</div>';
   if (S.st.hawlStart) h += '<p class="hint">الدفعات المحسوبة هي اللي بتاريخ '+dateAr(S.st.hawlStart)+' أو بعده.</p>';
-  if (c.reached && c.hawlState!=='due') h += '<div class="callout note"><b>دفعات مقدمة</b>الحول لسه ما اكتملش، فالدفعات دي محسوبة كمقدم يُخصم من الزكاة لما تحل.</div>';
+  if (c.reached && c.due===0) h += '<div class="callout note"><b>دفعات مقدمة</b>الحول لسه ما اكتملش، فالدفعات دي محسوبة كمقدم يُخصم من الزكاة لما تحل.</div>';
   h += '</div>';
   h += '<div class="card"><h2>سجّل دفعة</h2>';
-  h += '<label>التاريخ</label><input type="date" id="fp_date" value="'+esc(S.fp.date)+'">';
+  h += '<label>التاريخ</label>'+datePickerHtml('fp_date', S.fp.date);
+  h += '<div id="fp_dateErr"'+(S.fpDateErr?' class="err"':'')+'>'+(S.fpDateErr?esc(S.fpDateErr):'')+'</div>';
   h += '<label>لمن / ملاحظة</label><input id="fp_to" value="'+esc(S.fp.to)+'">';
   h += '<label>العملة</label><select id="fp_ccy">'+ccyOptions(S.fp.ccy||base())+'</select>';
   h += '<label>المبلغ ('+ccyName(S.fp.ccy||base())+')</label><input inputmode="decimal" id="fp_amount" value="'+esc(S.fp.amount)+'">';
@@ -817,9 +904,9 @@ function viewSettings(){
     h += '<label>النصاب ('+cur()+')</label><input inputmode="decimal" id="st_manualNisab" value="'+esc(S.st.manualNisab)+'">';
   }
   h += '<div class="facts">'+fact('النصاب الحالي', c.hasNisab?fmt(c.nisab)+' '+cur():'غير محدد')+'</div>';
-  h += '<label>تاريخ بلوغ المال النصاب</label><input type="date" id="st_hawlStart" value="'+esc(S.st.hawlStart)+'">';
+  h += '<label>تاريخ بلوغ المال النصاب</label>'+datePickerHtml('st_hawlStart', S.st.hawlStart);
   h += '<div id="hawlInfo">'+hawlInfoHtml()+'</div>';
-  h += '<p class="hint">بعد سنة هجرية كاملة من التاريخ ده تجب الزكاة. ممكن تكتب التاريخ أو تختاره من التقويم.</p>';
+  h += '<p class="hint">بعد سنة هجرية كاملة من التاريخ ده تجب الزكاة. اختر اليوم والشهر والسنة من القوائم. ولو حددت تاريخ امتلاك لكل بند، فحول كل بند بيتحسب من تاريخه هو.</p>';
   h += '<div style="margin-top:12px"><button class="btn ghost" id="refreshNow">تحديث الأسعار الآن</button></div>';
   h += '<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px"><h2 style="font-size:15px">تصدير ونسخ احتياطي</h2>'
     + '<div style="display:flex;flex-direction:column;gap:8px">'
@@ -882,28 +969,19 @@ function delBtn(kind, id){
 }
 
 /* ---------- سطر العنوان أعلى الصفحة ---------- */
-// نص سطر العنوان من الحساب الحالي؛ يظهر «حدّد تاريخ الحول» فقط عندما يكون
-// التاريخ غير محدد فعلًا. updateHeadline يحدّث العنصر مباشرة من غير إعادة
-// رسم كاملة، لأن إعادة الرسم تتأجل أثناء الكتابة في حقل (انظر safeRender)
-// فيبقى العنوان قديمًا بعد حفظ التاريخ من مؤقت توقف الكتابة.
-// previewHawl اختياري: تاريخ صحيح كامل يُكتب الآن ولم يُلتزم به بعد —
-// نعرض العنوان المتوقع له فورًا أثناء الكتابة، حتى لا تبقى نافذة يظهر فيها
-// العنوان قديمًا بين اكتمال الكتابة والالتزام بعد 250ms.
-function headLineText(previewHawl){
+// نص سطر العنوان من الحساب الحالي. updateHeadline يحدّث العنصر مباشرة من غير
+// إعادة رسم كاملة، لأن إعادة الرسم تتأجل أثناء التركيز في حقل (انظر safeRender).
+function headLineText(){
   const c = calc();
   if (!c.reached) return 'سجّل مدخراتك وممتلكاتك واعرف زكاتك';
-  let hs = c.hawlState, dd = c.dueDate;
-  if (previewHawl !== undefined){
-    dd = hawlDueDate(previewHawl);
-    hs = !previewHawl ? 'none' : !dd ? 'none' : (today() >= dd ? 'due' : 'pending');
-  }
-  if (hs==='due') return 'الزكاة المستحقة: '+fmt(c.dueProjected)+' '+cur();
-  if (hs==='pending') return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(dd);
+  if (c.due>0 && c.pendingTotal>0) return 'الزكاة المستحقة: '+fmt(c.due)+' '+cur()+' — والمتوقعة: '+fmt(c.pendingTotal)+' '+cur();
+  if (c.due>0) return 'الزكاة المستحقة: '+fmt(c.due)+' '+cur();
+  if (c.pending>0) return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(c.nextDueDate);
   return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — حدّد تاريخ الحول';
 }
-function updateHeadline(previewHawl){
+function updateHeadline(){
   const el = document.getElementById('headLine');
-  if (el) el.textContent = headLineText(previewHawl);
+  if (el) el.textContent = headLineText();
 }
 
 function render(){
@@ -958,10 +1036,12 @@ function render(){
   // view === 'app'
   const c = calc();
   let hawlBanner = '';
-  if (c.reached && c.dueDate){
-    const dLeft = daysUntil(c.dueDate);
-    if (dLeft!=null && dLeft<=0) hawlBanner = '<div class="banner" style="background:#fbe9e7;border-color:#f2c4bd;color:#8c2b20">ميعاد الزكاة حلّ — الزكاة مستحقة الآن ('+dateAr(c.dueDate)+').</div>';
-    else if (dLeft!=null && dLeft<=30) hawlBanner = '<div class="banner">ميعاد الزكاة بعد '+fmt(dLeft)+' يوم ('+dateAr(c.dueDate)+').</div>';
+  if (c.reached){
+    if (c.due>0) hawlBanner = '<div class="banner" style="background:#fbe9e7;border-color:#f2c4bd;color:#8c2b20">ميعاد الزكاة حلّ — الزكاة المستحقة الآن '+fmt(c.due)+' '+cur()+(c.pendingTotal>0?'، والمتوقعة '+fmt(c.pendingTotal)+' '+cur():'')+'.</div>';
+    else if (c.nextDueDate){
+      const dLeft = daysUntil(c.nextDueDate);
+      if (dLeft!=null && dLeft<=30) hawlBanner = '<div class="banner">ميعاد الزكاة بعد '+fmt(dLeft)+' يوم ('+dateAr(c.nextDueDate)+').</div>';
+    }
   }
   const headLine = headLineText();
   let body = '';
@@ -986,45 +1066,17 @@ function render(){
   renderSaveDot();
 }
 
-// القيمة المعروضة في حقل تاريخ الامتلاك: آخر قيمة مكتوبة كما هي إن وُجدت،
-// وإلا القيمة الملتزَم بها في النموذج. نحتفظ بالمكتوب حتى يبقى ظاهرًا بعد
-// إعادة رسم (مثلًا بعد منع «إضافة» بتاريخ غير صحيح)، فيرى المستخدم ما رُفض.
-function ownedDateShown(f){
-  return (f.ownedDateRaw!=null && f.ownedDateRaw!=='') ? f.ownedDateRaw : (f.ownedDate||'');
-}
 function updateFormErr(p){
   const el = document.getElementById(p+'_formErr');
   if (!el) return;
   el.textContent = S.formErr || '';
   el.className = S.formErr ? 'err' : '';
 }
-
-// يلتزم بتاريخ امتلاك البند عند الخروج من الحقل (أو بعد توقف الكتابة):
-// تاريخ صحيح فقط (انظر validPastDate). أثناء الكتابة لا يتغير شيء،
-// والقيمة الصالحة السابقة في النموذج تبقى كما هي. عند الالتزام بتاريخ
-// غير صحيح يظهر خطأ عربي وتبقى القيمة المكتوبة ظاهرة في الحقل مع الخطأ
-// حتى يصححها المستخدم — ولا نعيد ضبط الحقل للقيمة القديمة، لأن معالج
-// «إضافة» يقرأ القيمة المعروضة لحظيًا عند الضغطة، وإعادة الضبط كانت تضيّع
-// التاريخ غير الصحيح من التحقق فيُحفظ البند بلا تاريخ.
-function commitOwnedDate(p, fkey, fromBlur){
-  const el = document.getElementById(p+'_ownedDate');
-  const f = S[fkey];
-  const v = el ? String(el.value||'').trim() : '';
-  if (!v){
-    if (!fromBlur) return;
-    if (f.ownedDate !== '' || f.ownedDateRaw){ f.ownedDate=''; f.ownedDateRaw=''; S.formErr=''; updateFormErr(p); }
-    return;
-  }
-  const ok = validPastDate(v);
-  if (!ok){
-    if (!fromBlur) return; // ما زال يكتب؛ لا خطأ بعد
-    S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.';
-    f.ownedDateRaw = v;
-    updateFormErr(p); // تحديث مباشر للعنصر فيظهر الخطأ من غير إعادة رسم كاملة
-    safeRender();
-    return;
-  }
-  if (ok !== f.ownedDate || f.ownedDateRaw !== ok){ f.ownedDate = ok; f.ownedDateRaw = ok; S.formErr=''; updateFormErr(p); }
+function updatePayDateErr(){
+  const el = document.getElementById('fp_dateErr');
+  if (!el) return;
+  el.textContent = S.fpDateErr || '';
+  el.className = S.fpDateErr ? 'err' : '';
 }
 
 /* ---------- ربط نموذج المدخرات/الممتلكات ---------- */
@@ -1039,25 +1091,39 @@ function bindAssetForm(p, fkey, ekey){
   on(p+'_grams','input', e=>{F().grams=e.target.value;});
   on(p+'_ccy','change', e=>{F().ccy=e.target.value;});
   on(p+'_amount','input', e=>{F().amount=e.target.value;});
-  bindDateCommit(document.getElementById(p+'_ownedDate'), (fromBlur)=>commitOwnedDate(p, fkey, fromBlur), (el)=>{
-    // نحتفظ بآخر قيمة مكتوبة كما هي: الخروج من الحقل قد يعيد ضبط القيمة
-    // المعروضة للقيمة القديمة، ومعالج «إضافة» يقرأ هذه القيمة المحفوظة عند
-    // الضغطة فيتحقق منها. وأي كتابة جديدة تمسح خطأً قديمًا فورًا.
-    F().ownedDateRaw = el ? String(el.value||'') : '';
+  // سؤال بداية الحول: «نعم» تعني اليوم تلقائيًا وتخفي القوائم، و«لا»
+  // تُظهرها (معبأة بالتاريخ الحالي إن وُجد) لاختيار التاريخ الفعلي.
+  document.querySelectorAll('input[name="'+p+'_hawlToday"]').forEach(r=>r.addEventListener('change', ()=>{
+    const f = F();
+    f.hawlToday = r.value==='yes';
+    if (f.hawlToday) f.ownedDate = today();
+    S.formErr='';
+    render();
+  }));
+  // قوائم التاريخ المنسدلة: الالتزام فوري عند اكتمال الاختيارات الثلاثة
+  // بتاريخ صحيح، والاختيار غير المكتمل لا يغيّر شيئًا ولا يُظهر خطأً بعد.
+  bindDatePicker(p+'_ownedDate', (v, err)=>{
+    const f = F();
+    if (err){ S.formErr = err; updateFormErr(p); return; }
+    if (v === null){ if (S.formErr){ S.formErr=''; updateFormErr(p); } return; }
+    f.ownedDate = v;
     if (S.formErr){ S.formErr=''; updateFormErr(p); }
   });
   on(p+'_add','click', ()=>{
     const f = F();
-    // يقرأ القيمة المعروضة لحظيًا من الحقل نفسه (هي مصدر الحقيقة لما يراه
-    // المستخدم) ويتحقق منها بنفس قواعد validPastDate (صيغة، تاريخ حقيقي،
-    // 1900–2100، ماضٍ)، مع احتياط بالقيمة المحفوظة لو تعذّرت قراءة الحقل.
-    // مهم: لا نعيد ضبط الحقل عند الالتزام بتاريخ غير صحيح، حتى تصل القيمة
-    // المكتوبة هنا كما هي فتُمنع بدل أن تُسقَط بصمت ويُحفظ البند بلا تاريخ.
-    const live = domVal(p+'_ownedDate');
-    const raw = String((live !== '' ? live : ownedDateShown(f)) || '').trim();
-    const ownedDate = raw ? validPastDate(raw) : '';
-    if (raw && !ownedDate){
-      S.formErr='تاريخ الامتلاك لازم يكون تاريخ صحيح بين سنة 1900 و2100 وفي الماضي.'; updateFormErr(p); render(); return;
+    // التاريخ: مع «نعم» هو اليوم تلقائيًا؛ ومع «لا» مصدره القوائم الثلاث
+    // لحظيًا — اختيار غير مكتمل يُمنع بخطأ، وتاريخ كامل في المستقبل يُمنع
+    // بخطأ، وتركها فارغة يحفظ البند بلا تاريخ، فلا يُحفظ البند بلا تاريخ بصمت.
+    let ownedDate = '';
+    if (f.hawlToday){
+      ownedDate = today();
+    } else {
+      const r = dpRead(p+'_ownedDate');
+      if (r.partial){ S.formErr=PARTIAL_DATE_ERR; updateFormErr(p); render(); return; }
+      ownedDate = r.complete ? validPastDate(r.value) : '';
+      if (r.complete && !ownedDate){
+        S.formErr=FUTURE_DATE_ERR; updateFormErr(p); render(); return;
+      }
     }
     S.formErr='';
     let rec;
@@ -1072,10 +1138,10 @@ function bindAssetForm(p, fkey, ekey){
     }
     if (S[ekey]) S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
     else S.assets = [...S.assets, rec];
-    S[ekey]=null; f.ownedDate=''; f.ownedDateRaw='';
+    S[ekey]=null; f.ownedDate=''; f.hawlToday=true;
     render(); scheduleSave();
   });
-  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDateRaw=''; render(); });
+  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.hawlToday=true; render(); });
 }
 
 function bindApp(){
@@ -1096,7 +1162,11 @@ function bindApp(){
       const it = S.assets.find(x=>String(x.id)===id); if(!it) return;
       const isSav = SAV_KINDS.includes(it.kind);
       const f = isSav ? S.fsv : S.fpr;
-      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||''; f.ownedDateRaw=it.ownedDate||'';
+      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||'';
+      // تعبئة سؤال بداية الحول من التاريخ المحفوظ: تاريخ اليوم يعني «نعم»،
+      // وتاريخ في الماضي يعني «لا» مع تعبئة القوائم منه، وبلا تاريخ يعني
+      // «لا» بقوائم فارغة — فلا يُضبط تاريخ بصمت عند التعديل.
+      f.hawlToday = !!it.ownedDate && it.ownedDate===today();
       if (isSav){ S.editSav=id; S.editProp=null; S.tab='sav'; }
       else { S.editProp=id; S.editSav=null; S.tab='prop'; }
     }
@@ -1117,12 +1187,24 @@ function bindApp(){
   if (S.tab==='sav') bindAssetForm('sv', 'fsv', 'editSav');
   if (S.tab==='prop') bindAssetForm('pr', 'fpr', 'editProp');
   if (S.tab==='pay'){
-    on('fp_date','change', e=>{S.fp.date=e.target.value;});
+    // قوائم التاريخ المنسدلة: الالتزام فوري عند اكتمال الاختيارات الثلاثة
+    // بتاريخ صحيح، والاختيار غير المكتمل لا يغيّر شيئًا ولا يُظهر خطأً بعد.
+    bindDatePicker('fp_date', (v, err)=>{
+      if (err){ S.fpDateErr = err; updatePayDateErr(); return; }
+      if (v === null){ if (S.fpDateErr){ S.fpDateErr=''; updatePayDateErr(); } return; }
+      S.fp.date = v;
+      if (S.fpDateErr){ S.fpDateErr=''; updatePayDateErr(); }
+    });
     on('fp_to','input', e=>{S.fp.to=e.target.value;});
     on('fp_ccy','change', e=>{S.fp.ccy=e.target.value; render();});
     on('fp_amount','input', e=>{S.fp.amount=e.target.value;});
     on('addPay','click', ()=>{
       const a=num(S.fp.amount || domVal('fp_amount')); if(a<=0) return;
+      // تاريخ الدفعة من القوائم لحظيًا: اختيار غير مكتمل أو في المستقبل يُمنع بخطأ.
+      const r = dpRead('fp_date');
+      if (r.partial){ S.fpDateErr=PARTIAL_DATE_ERR; updatePayDateErr(); return; }
+      if (r.complete && !validPastDate(r.value)){ S.fpDateErr=FUTURE_DATE_ERR; updatePayDateErr(); return; }
+      S.fpDateErr='';
       const c=S.fp.ccy||base();
       let amount=a, ccy=c, rate;
       if (c!==base()){
@@ -1147,16 +1229,16 @@ function bindApp(){
     on('st_grams','input', e=>{S.st.grams=e.target.value; scheduleSave();});
     on('st_goldPrice','input', e=>{S.st.goldPrice=e.target.value; scheduleSave();});
     on('st_manualNisab','input', e=>{S.st.manualNisab=e.target.value; scheduleSave();});
-    bindDateCommit(document.getElementById('st_hawlStart'), commitHawlStart, (el)=>{
-      // أي كتابة جديدة تمسح خطأً قديمًا فورًا من العرض، حتى لا يبقى ظاهرًا
-      // أثناء تصحيح التاريخ.
-      if (S.hawlErr){ S.hawlErr=''; updateHawlInfo(); }
-      // معاينة فورية للعنوان: لو القيمة المكتوبة الآن تاريخ صحيح كامل، نعرض
-      // العنوان المتوقع له فورًا من غير انتظار الالتزام؛ وإلا نعيد العنوان
-      // للحالة المحفوظة. هكذا لا يظهر العنوان قديمًا أبدًا أثناء الكتابة.
-      const v = el ? String(el.value||'').trim() : '';
-      const ok = validPastDate(v);
-      updateHeadline(ok ? ok : undefined);
+    // قوائم التاريخ المنسدلة لتاريخ بلوغ النصاب: الالتزام فوري عند اكتمال
+    // الاختيارات الثلاثة بتاريخ صحيح (أو مسحها كلها)، والخطأ يظهر بجانب
+    // الحقل فورًا، والعنوان ومعلومات الحول يتحدثان مباشرة من غير إعادة رسم.
+    bindDatePicker('st_hawlStart', (v, err)=>{
+      if (err){ S.hawlErr = err; updateHawlInfo(); return; }
+      if (v === null){ if (S.hawlErr){ S.hawlErr=''; updateHawlInfo(); } return; }
+      if (v !== S.st.hawlStart || S.hawlErr){
+        S.st.hawlStart = v; S.hawlErr='';
+        updateHawlInfo(); updateHeadline(); scheduleSave();
+      } else updateHeadline();
     });
     on('refreshNow','click', ()=>refreshRates(true));
     on('exportCsv','click', exportCSV);
