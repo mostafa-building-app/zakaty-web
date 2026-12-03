@@ -359,13 +359,20 @@ function calc(){
   // بلا تاريخ — فيبقى الإجمالي كما كان: due+pending+nodate = dueProjected،
   // وبدون تواريخ للبنود ومع تاريخ عام محدد تطابق الأرقام القديمة تمامًا.
   const t = today();
-  let dueZak=0, pendZak=0, nodateZak=0, nextDueDate='';
+  let dueZak=0, pendZak=0, nodateZak=0, nextDueDate='', cycleStart='';
   S.assets.forEach(a=>{
     if (kindOf(a.kind).zakat!=='yes') return;
     const v = assetValue(a)||0;
     const dd = a.ownedDate ? hawlDueDate(a.ownedDate) : dueDate;
     if (!dd){ nodateZak+=v; return; }
-    if (t>=dd) dueZak+=v;
+    if (t>=dd){
+      dueZak+=v;
+      // أقدم تاريخ بداية حول بين البنود المستحقة حاليًا هو بداية دورة
+      // الزكاة الحالية (تاريخ امتلاك البند، أو تاريخ بلوغ النصاب العام
+      // إن لم يُحدد) — والدفعات تُحسب من بدايتها فصاعدًا.
+      const st = a.ownedDate || S.st.hawlStart;
+      if (st && (!cycleStart || st<cycleStart)) cycleStart = st;
+    }
     else { pendZak+=v; if (!nextDueDate || dd<nextDueDate) nextDueDate=dd; }
   });
   let rem = debts;
@@ -387,13 +394,19 @@ function calc(){
     else if (hasPend) hawlState='pending';
     else hawlState='none';
   }
-  const yearPays = S.pays.filter(p=>!S.st.hawlStart || p.date>=S.st.hawlStart);
+  // الدفعات المحسوبة هي اللي من بداية دورة الزكاة الحالية فصاعدًا؛ فإن لم
+  // يكن شيء مستحقًا بعد فتاريخ بلوغ النصاب العام، وإلا فكل الدفعات
+  // (مقدمة). دفعة بتاريخ أقدم من بداية حول البند المستحق لا تُخصم منه —
+  // كانت قبلُ تُستبعد خطأً بقيد تاريخ بلوغ النصاب العام وحده حتى لو كان
+  // حول البند أقدم منه.
+  if (!cycleStart) cycleStart = S.st.hawlStart || '';
+  const yearPays = S.pays.filter(p=>!cycleStart || p.date>=cycleStart);
   const paid = yearPays.reduce((s,p)=>s+p.amount,0);
   const left = Math.max(0,due-paid), over=Math.max(0,paid-due);
   const missing = S.assets.filter(a=>assetValue(a)==null).length;
   const incSum = S.incomes.reduce((t,i)=>t+(incomeNow(i)||0),0);
   const incSumMissing = S.incomes.filter(i=>incomeNow(i)==null).length;
-  return { karatN, usedLive, goldPriceUsed, nisab, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, pending, nodate, pendingTotal: pending+nodate, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate, nextDueDate };
+  return { karatN, usedLive, goldPriceUsed, nisab, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, pending, nodate, pendingTotal: pending+nodate, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate, nextDueDate, cycleStart };
 }
 
 /* ---------- التخزين السحابي ---------- */
@@ -519,8 +532,10 @@ function dpYearOptions(sel){
   return h;
 }
 // prefix هو معرّف الحقل المخفي الذي يجمع التاريخ (نفس معرّفات حقول التاريخ القديمة).
-function datePickerHtml(prefix, iso){
-  const p = dpParse(iso);
+function datePickerHtml(prefix, iso, pick){
+  // pick اختياري {y,m,d}: اختيارات القوائم كما هي ولو لم تكتمل أو لم تكن
+  // صحيحة — فإعادة الرسم بعد حفظ فاشل لا تُرجعها إلى «—».
+  const p = pick || dpParse(iso);
   const maxDay = (p.y && p.m) ? dpDaysIn(p.y, p.m) : 31;
   return '<div class="dpick">'
     + '<select id="'+prefix+'_d" aria-label="اليوم">'+dpDayOptions(maxDay, p.d)+'</select>'
@@ -610,7 +625,7 @@ function exportCSV(){
   L.push('المدفوع,'+c.paid);
   L.push('المتبقي,'+c.left);
   L.push('');
-  L.push('الدخل');
+  L.push('الدخل السابق');
   L.push('التاريخ,المصدر,المبلغ,العملة');
   S.incomes.forEach(i=>L.push([i.date,i.source,i.amount,i.ccy||base()].map(csvCell).join(',')));
   L.push('');
@@ -727,6 +742,7 @@ function viewSummary(){
     + fact('الصافي الخاضع', fmt(c.net)+' '+cur())
     + fact('النصاب', c.hasNisab ? fmt(c.nisab)+' '+cur() : 'لسه ما حددتوش')
     + (S.st.mode==='gold'&&c.hasNisab ? fact('سعر جرام الذهب عيار '+fmt(c.karatN)+(c.usedLive?' (لحظي)':' (احتياطي يدوي)'), fmt(c.goldPriceUsed)+' '+cur()) : '')
+    + (c.due>0 && c.paid>0 ? fact('المستحق', fmt(c.due)+' '+cur()) : '')
     + fact('المدفوع', fmt(c.paid)+' '+cur())
     + (c.reached && c.due===0
         ? fact('المتوقعة عند حلول الحول', fmt(c.dueProjected)+' '+cur())
@@ -734,7 +750,7 @@ function viewSummary(){
           ? fact('المتوقعة (معلّقة)', fmt(c.pendingTotal)+' '+cur())
           : '')
     + (c.due>0 ? fact(c.over>0?'زيادة عن المستحق':'المتبقي', fmt(c.over>0?c.over:c.left)+' '+cur()) : '')
-    + factBig(c.due>0 ? 'الزكاة المستحقة' : (c.reached ? 'الزكاة المتوقعة (ليست مستحقة بعد)' : 'الزكاة المستحقة'), fmt(c.due>0 ? c.due : (c.reached ? c.dueProjected : 0))+' '+cur())
+    + factBig(c.due>0 ? (c.left===0?'الزكاة المستحقة (تم سدادها)':'الزكاة المستحقة') : (c.reached ? 'الزكاة المتوقعة (ليست مستحقة بعد)' : 'الزكاة المستحقة'), fmt(c.due>0 ? c.left : (c.reached ? c.dueProjected : 0))+' '+cur())
     + '</div>';
   if (S.st.mode==='gold' && c.hasNisab && S.rates.ts)
     h += '<p class="hint">محسوبة بسعر جرام الذهب عيار '+fmt(c.karatN)+': '+fmt(c.goldPriceUsed)+' '+cur()+' (آخر تحديث للأسعار: '+esc(new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}))+').</p>';
@@ -742,11 +758,11 @@ function viewSummary(){
   else if (!c.reached) h += '<div class="callout note"><b>مالك ما بلغش النصاب</b>الصافي الخاضع أقل من النصاب، فمفيش زكاة مستحقة حاليًا.</div>';
   else if (c.hawlState==='none') h += '<div class="callout warn"><b>الزكاة دي متوقعة، مش مستحقة لسه</b>لازم تحدد تاريخ بلوغ المال النصاب، وبعد سنة هجرية كاملة تجب الزكاة.</div><div style="margin-top:10px"><button class="btn ghost" id="gotoHawl">تحديد تاريخ بلوغ النصاب</button></div>';
   else if (c.hawlState==='pending') h += '<div class="callout note"><b>الحول لم يكتمل بعد</b>الزكاة المتوقعة '+fmt(c.dueProjected)+' '+cur()+'، وتستحق في '+dateAr(c.nextDueDate)+'.</div>';
-  else if (c.hawlState==='mixed') h += '<div class="callout ok"><b>جزء من الزكاة مستحق الآن وجزء معلّق</b>المستحق الآن '+fmt(c.due)+' '+cur()+'، والمعلّق '+fmt(c.pendingTotal)+' '+cur()+(c.nextDueDate?' يستحق في '+dateAr(c.nextDueDate):'')+(c.nodate>0?' — وبنود بلا تاريخ امتلاك تُحسب متوقعة حتى تحدد تاريخها.':'')+'</div>';
-  else h += '<div class="callout ok"><b>الحول اكتمل</b>الزكاة مستحقة الآن.</div>';
+  else if (c.hawlState==='mixed') h += '<div class="callout ok"><b>جزء من الزكاة مستحق الآن وجزء معلّق</b>المستحق الآن '+fmt(c.left)+' '+cur()+(c.left===0?' (تم سداده)':'')+'، والمعلّق '+fmt(c.pendingTotal)+' '+cur()+(c.nextDueDate?' يستحق في '+dateAr(c.nextDueDate):'')+(c.nodate>0?' — وبنود بلا تاريخ امتلاك تُحسب متوقعة حتى تحدد تاريخها.':'')+'</div>';
+  else h += '<div class="callout ok"><b>'+(c.due>0&&c.left===0?'تم سداد الزكاة المستحقة كاملة':'الحول اكتمل')+'</b>'+(c.due>0&&c.left===0?'':'الزكاة مستحقة الآن.')+'</div>';
   h += '</div>';
   h += '<div class="card"><h2>صورة عامة</h2><div class="facts">'
-    + fact('إجمالي الدخل المسجل (بسعر اليوم)', fmt(c.incSum)+' '+cur())
+    + fact('إجمالي الدخل السابق المسجل', fmt(c.incSum)+' '+cur())
     + (c.incSumMissing>0?fact('دخل سعر عملته مش متاح', fmt(c.incSumMissing)):'')
     + fact('ممتلكات غير خاضعة', fmt(c.exempt)+' '+cur())
     + (c.missing>0?fact('بنود سعرها مش متاح', fmt(c.missing)):'')
@@ -784,7 +800,7 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
   if (f.hawlToday){
     h += '<p class="hint">بداية الحول = تاريخ الإضافة (اليوم: '+dateAr(today())+').</p>';
   } else {
-    h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label>'+datePickerHtml(p+'_ownedDate', f.ownedDate);
+    h += '<label>تاريخ الامتلاك / بداية الحول للبند (اختياري)</label>'+datePickerHtml(p+'_ownedDate', f.ownedDate, f.ownedDatePick);
     h += '<p class="hint">اختر اليوم والشهر والسنة من القوائم. لو حددت التاريخ هنحسب لك ميعاد حول البند ده (سنة هجرية كاملة) ويظهر في القائمة، والزكاة عليه تستحق لما يحلّ حوله.</p>';
   }
   h += '<div id="'+p+'_formErr"'+(S.formErr?' class="err"':'')+'>'+(S.formErr?esc(S.formErr):'')+'</div>';
@@ -855,7 +871,7 @@ function viewPays(){
     + fact('المدفوع', fmt(c.paid)+' '+cur())
     + fact(c.due>0 ? (c.over>0?'زيادة':'المتبقي') : 'مدفوع مقدماً', fmt(c.due>0 ? (c.over>0?c.over:c.left) : c.paid)+' '+cur())
     + '</div>';
-  if (S.st.hawlStart) h += '<p class="hint">الدفعات المحسوبة هي اللي بتاريخ '+dateAr(S.st.hawlStart)+' أو بعده.</p>';
+  if (c.cycleStart) h += '<p class="hint">الدفعات المحسوبة هي اللي بتاريخ '+dateAr(c.cycleStart)+' أو بعده (بداية دورة الزكاة الحالية).</p>';
   if (c.reached && c.due===0) h += '<div class="callout note"><b>دفعات مقدمة</b>الحول لسه ما اكتملش، فالدفعات دي محسوبة كمقدم يُخصم من الزكاة لما تحل.</div>';
   h += '</div>';
   h += '<div class="card"><h2>سجّل دفعة</h2>';
@@ -910,7 +926,7 @@ function viewSettings(){
   h += '<div style="margin-top:12px"><button class="btn ghost" id="refreshNow">تحديث الأسعار الآن</button></div>';
   h += '<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px"><h2 style="font-size:15px">تصدير ونسخ احتياطي</h2>'
     + '<div style="display:flex;flex-direction:column;gap:8px">'
-    + '<button class="btn ghost" id="exportCsv">تصدير CSV (الدخل والمدخرات والدفعات)</button>'
+    + '<button class="btn ghost" id="exportCsv">تصدير CSV (المدخرات والممتلكات والدفعات)</button>'
     + '<button class="btn ghost" id="exportBackup">تنزيل نسخة احتياطية JSON</button>'
     + '<button class="btn ghost" id="importBackupBtn">استيراد نسخة احتياطية JSON</button>'
     + '<input type="file" id="importBackupFile" accept=".json,application/json" class="hidden">'
@@ -974,8 +990,10 @@ function delBtn(kind, id){
 function headLineText(){
   const c = calc();
   if (!c.reached) return 'سجّل مدخراتك وممتلكاتك واعرف زكاتك';
-  if (c.due>0 && c.pendingTotal>0) return 'الزكاة المستحقة: '+fmt(c.due)+' '+cur()+' — والمتوقعة: '+fmt(c.pendingTotal)+' '+cur();
-  if (c.due>0) return 'الزكاة المستحقة: '+fmt(c.due)+' '+cur();
+  // «الزكاة المستحقة» هنا هي المتبقي بعد خصم المدفوع — لا الإجمالي قبل
+  // الدفع — فالدفعة المسجلة لازم تظهر أثرها في العنوان فورًا.
+  if (c.due>0 && c.pendingTotal>0) return 'الزكاة المستحقة: '+fmt(c.left)+' '+cur()+(c.left===0?' — تم سدادها':'')+' — والمتوقعة: '+fmt(c.pendingTotal)+' '+cur();
+  if (c.due>0) return 'الزكاة المستحقة: '+fmt(c.left)+' '+cur()+(c.left===0?' — تم سدادها':'');
   if (c.pending>0) return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — تستحق في '+dateAr(c.nextDueDate);
   return 'الزكاة المتوقعة: '+fmt(c.dueProjected)+' '+cur()+' — حدّد تاريخ الحول';
 }
@@ -1037,7 +1055,11 @@ function render(){
   const c = calc();
   let hawlBanner = '';
   if (c.reached){
-    if (c.due>0) hawlBanner = '<div class="banner" style="background:#fbe9e7;border-color:#f2c4bd;color:#8c2b20">ميعاد الزكاة حلّ — الزكاة المستحقة الآن '+fmt(c.due)+' '+cur()+(c.pendingTotal>0?'، والمتوقعة '+fmt(c.pendingTotal)+' '+cur():'')+'.</div>';
+    if (c.due>0) hawlBanner = '<div class="banner" style="background:#fbe9e7;border-color:#f2c4bd;color:#8c2b20">'
+      + (c.left>0
+        ? 'ميعاد الزكاة حلّ — الزكاة المستحقة الآن '+fmt(c.left)+' '+cur()+(c.pendingTotal>0?'، والمتوقعة '+fmt(c.pendingTotal)+' '+cur():'')+'.'
+        : 'تم سداد الزكاة المستحقة كاملة'+(c.pendingTotal>0?' — والمتوقعة '+fmt(c.pendingTotal)+' '+cur():'')+'.')
+      + '</div>';
     else if (c.nextDueDate){
       const dLeft = daysUntil(c.nextDueDate);
       if (dLeft!=null && dLeft<=30) hawlBanner = '<div class="banner">ميعاد الزكاة بعد '+fmt(dLeft)+' يوم ('+dateAr(c.nextDueDate)+').</div>';
@@ -1096,14 +1118,20 @@ function bindAssetForm(p, fkey, ekey){
   document.querySelectorAll('input[name="'+p+'_hawlToday"]').forEach(r=>r.addEventListener('change', ()=>{
     const f = F();
     f.hawlToday = r.value==='yes';
-    if (f.hawlToday) f.ownedDate = today();
+    if (f.hawlToday){ f.ownedDate = today(); f.ownedDatePick = null; }
     S.formErr='';
     render();
   }));
   // قوائم التاريخ المنسدلة: الالتزام فوري عند اكتمال الاختيارات الثلاثة
   // بتاريخ صحيح، والاختيار غير المكتمل لا يغيّر شيئًا ولا يُظهر خطأً بعد.
+  // ونحفظ اختيارات القوائم كما هي (f.ownedDatePick) حتى بعد حفظ فاشل،
+  // فإعادة الرسم لا تُرجعها إلى «—» — القيمة الملتزَم بها وحدها هي ما
+  // يُحفظ ويُتحقق منه.
   bindDatePicker(p+'_ownedDate', (v, err)=>{
     const f = F();
+    const g = id => { const el=document.getElementById(id); return el ? (+el.value||0) : 0; };
+    const pick = { d:g(p+'_ownedDate_d'), m:g(p+'_ownedDate_m'), y:g(p+'_ownedDate_y') };
+    f.ownedDatePick = (pick.d||pick.m||pick.y) ? pick : null;
     if (err){ S.formErr = err; updateFormErr(p); return; }
     if (v === null){ if (S.formErr){ S.formErr=''; updateFormErr(p); } return; }
     f.ownedDate = v;
@@ -1138,10 +1166,10 @@ function bindAssetForm(p, fkey, ekey){
     }
     if (S[ekey]) S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
     else S.assets = [...S.assets, rec];
-    S[ekey]=null; f.ownedDate=''; f.hawlToday=true;
+    S[ekey]=null; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true;
     render(); scheduleSave();
   });
-  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.hawlToday=true; render(); });
+  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true; render(); });
 }
 
 function bindApp(){
@@ -1162,7 +1190,7 @@ function bindApp(){
       const it = S.assets.find(x=>String(x.id)===id); if(!it) return;
       const isSav = SAV_KINDS.includes(it.kind);
       const f = isSav ? S.fsv : S.fpr;
-      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||'';
+      f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||''; f.ownedDatePick=null;
       // تعبئة سؤال بداية الحول من التاريخ المحفوظ: تاريخ اليوم يعني «نعم»،
       // وتاريخ في الماضي يعني «لا» مع تعبئة القوائم منه، وبلا تاريخ يعني
       // «لا» بقوائم فارغة — فلا يُضبط تاريخ بصمت عند التعديل.
