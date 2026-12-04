@@ -70,6 +70,9 @@ input:focus,select:focus{outline:2px solid var(--gold-soft);border-color:var(--g
 .entry:first-of-type{border-top:none}
 .entry .t{font-weight:700;font-size:14.5px}
 .entry .s{font-size:12px;color:var(--sub)}
+.entry.sold{opacity:.78}
+.entry .strike{text-decoration:line-through}
+.badge-sold{display:inline-block;background:#efe8db;border:1px solid var(--line);border-radius:8px;padding:1px 8px;font-size:12px;font-weight:800;color:var(--sub)}
 .callout{border-radius:12px;padding:12px 14px;font-size:13.5px;margin:10px 0}
 .callout.note{background:var(--gold-soft);border:1px solid #ecd9ae}
 .callout.warn{background:var(--red-soft);border:1px solid #f2c4bd}
@@ -159,7 +162,7 @@ const KINDS = [
   { value:'silver', label:'فضة / سبائك بالقيمة',      zakat:'yes' },
   { value:'trade',  label:'بضاعة تجارة',              zakat:'yes' },
   { value:'invest', label:'أسهم / استثمار',           zakat:'yes' },
-  { value:'owed',   label:'دين ليا مضمون',            zakat:'yes' },
+  { value:'owed',   label:'دين ليا على الغير',         zakat:'yes' },
   { value:'home',   label:'سكن / عربية / أثاث للاستخدام', zakat:'no' },
   { value:'debt',   label:'دين عليا مستحق',           zakat:'debt' },
 ];
@@ -219,6 +222,10 @@ let S = {
   fpDateErr: '',
   formErr: '',
   delConfirm: null,
+  sellId: null,          // id البند الجاري تسييله
+  sellForm: { addCash:true, amount:'', date: today(), datePick:null },
+  sellErr: '',
+  sellMsg: '',           // رسالة مؤقتة بعد إلغاء بيع (مثلاً مبلغ التسييل كان اتعدّل)
   editSav: null, editProp: null, editPay: null,   // ids being edited in place
   hawlErr: '',
 };
@@ -367,6 +374,7 @@ function hawlDueDate(v){
 // مشكوك فيه لا يُضمان للوعاء (يُعاملان كغير خاضعين)؛ الباقي كما هو.
 // البنود القديمة بلا خيارات محفوظة تُعامل بالافتراضي (زكاتي/مضمون).
 function effectiveZakat(a){
+  if (a.sold) return 'sold'; // البند المبيع خرج من الحساب تمامًا (تاريخ، مش ملك حالي)
   const z = kindOf(a.kind).zakat;
   if (z==='yes'){
     if (a.kind==='gold' && a.goldPurpose==='jewelry') return 'no';
@@ -455,7 +463,7 @@ function calc(){
   const yearPays = S.pays.filter(p=>!cycleStart || p.date>=cycleStart);
   const paid = yearPays.reduce((s,p)=>s+p.amount,0);
   const left = Math.max(0,due-paid), over=Math.max(0,paid-due);
-  const missing = S.assets.filter(a=>assetValue(a)==null).length;
+  const missing = S.assets.filter(a=>!a.sold && assetValue(a)==null).length;
   const incSum = S.incomes.reduce((t,i)=>t+(incomeNow(i)||0),0);
   const incSumMissing = S.incomes.filter(i=>incomeNow(i)==null).length;
   return { karatN, usedLive, goldPriceUsed, nisab, nisabGold, nisabSilver, nisabBasis, silverMissing, silverPriceUsed, zakatable, debts, exempt, net, hasNisab, reached, due, dueProjected, pending, nodate, pendingTotal: pending+nodate, hawlState, yearPays, paid, left, over, missing, incSum, incSumMissing, dueDate, nextDueDate, cycleStart };
@@ -481,6 +489,9 @@ async function loadState(uid){
       // بصمت. الحسابات الجديدة بلا إعدادات محفوظة تأخذ الافتراضي (أدنى النصابين).
       if (!('nisabBasis' in (d.settings||{}))) S.st.nisabBasis='gold';
       else if (!['gold','silver','lower'].includes(S.st.nisabBasis)) S.st.nisabBasis='gold';
+      // ترحيل عيار النصاب: أساس النصاب 85 جم ذهب عيار 24 فقط — أي قيمة
+      // محفوظة غير 24 (مثل 21) تُعاد إلى 24 حتى لا يُحسب النصاب على عيار آخر.
+      if (S.st.karat!=='24') S.st.karat='24';
       // قيم قديمة غير صالحة (مثل سنة 0002 من نسخة سابقة) تُمسح حتى لا تعرض
       // تواريخ هجرية بلا معنى؛ القيم الصالحة تبقى كما هي.
       if (S.st.hawlStart && !validPastDate(S.st.hawlStart)) S.st.hawlStart='';
@@ -721,6 +732,7 @@ function csvCell(v){
 }
 function assetCsvNote(a){
   let n='';
+  if (a.sold) n+=' · مبيع في '+(a.soldDate||'')+(a.soldAmount!=null&&num(a.soldAmount)>0?' · مبلغ البيع: '+a.soldAmount+' '+(a.soldCcy||base()):' · بدون مبلغ بيع');
   if (a.kind==='gold' && a.goldPurpose==='jewelry') n+=' · زينة للاستعمال (غير زكاتي)';
   if (a.kind==='owed' && a.collectible==='doubtful') n+=' · مشكوك فيه (لا يُضم حتى يُقبض)';
   if (a.kind==='invest' && a.investPurpose==='hold') n+=' · اقتناء للريع (تُحسب القيمة الكاملة)';
@@ -767,6 +779,8 @@ function importBackup(file){
       // ترحيل أساس النصاب كما في loadState: نسخة قديمة بلا الخيار تبقى على الذهب فقط.
       if (!('nisabBasis' in (d.settings||{}))) S.st.nisabBasis='gold';
       else if (!['gold','silver','lower'].includes(S.st.nisabBasis)) S.st.nisabBasis='gold';
+      // ترحيل عيار النصاب كما في loadState: أساس النصاب 85 جم عيار 24 فقط.
+      if (S.st.karat!=='24') S.st.karat='24';
       S.incomes = d.incomes; S.assets = d.assets; S.pays = d.pays;
       syncFormCcy();
       saveNow(); render();
@@ -887,8 +901,6 @@ function viewSummary(){
   else h += '<div class="callout ok"><b>'+(c.due>0&&c.left===0?'تم سداد الزكاة المستحقة كاملة':'الحول اكتمل')+'</b>'+(c.due>0&&c.left===0?'':'الزكاة مستحقة الآن.')+'</div>';
   h += '</div>';
   h += '<div class="card"><h2>صورة عامة</h2><div class="facts">'
-    + fact('إجمالي الدخل السابق المسجل', fmt(c.incSum)+' '+cur())
-    + (c.incSumMissing>0?fact('دخل سعر عملته مش متاح', fmt(c.incSumMissing)):'')
     + fact('ممتلكات غير خاضعة', fmt(c.exempt)+' '+cur())
     + (c.missing>0?fact('بنود سعرها مش متاح', fmt(c.missing)):'')
     + fact('عدد الدفعات', fmt(c.yearPays.length))
@@ -933,7 +945,7 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
           + '<option value="hold"'+(f.investPurpose==='hold'?' selected':'')+'>اقتناء للريع</option></select>';
         if (f.investPurpose==='hold')
           h += '<p class="hint">أسهم الاقتناء للريع: الزكاة على حصة الأصول الزكوية للشركة أو الأرباح الموزعة فقط (مجمع الفقه الدولي، القراران 28 و121). التطبيق حاليًا يحسب القيمة الكاملة — وهي الأحوط والأبسط.</p>';
-        h += '<p class="hint">العملات الرقمية: حكم التعامل بها خلافي، ولم يحسم مجمع الفقه الدولي حقيقتها (القرار 237 لسنة 2019).</p>';
+        h += '<p class="hint">لو الاستثمار ده عملات رقمية: حكم التعامل بها خلافي، ولم يحسم مجمع الفقه الدولي حقيقتها (القرار 237 لسنة 2019).</p>';
       }
     }
   }
@@ -964,48 +976,91 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
 function assetEntryHtml(a, idx){
   const v = assetValue(a);
   const z = effectiveZakat(a);
-  let s = (a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
-    + ' · '+kindOf(a.kind).label+' · '+(z==='yes'?'خاضع للزكاة':z==='debt'?'بيتخصم':'غير خاضع');
-  if (a.kind==='gold' && a.goldPurpose==='jewelry') s += ' · زينة للاستعمال';
-  if (a.kind==='owed' && a.collectible==='doubtful') s += ' · مشكوك فيه — لا يُضم حتى يُقبض';
-  if (a.kind==='invest' && a.investPurpose==='hold') s += ' · اقتناء للريع (تُحسب القيمة الكاملة — الأحوط)';
-  if (a.kind==='debt' && a.totalBalance) s += '<br>إجمالي رصيد القرض: '+fmt(a.totalBalance)+' '+ccyName(a.ccy||base())+' (للعرض فقط)';
-  if (a.ownedDate){
-    const dd = hawlDueDate(a.ownedDate);
-    s += '<br>امتلكه في: '+dateAr(a.ownedDate);
-    if (dd) s += ' · ميعاد حوله: '+dateAr(dd);
+  let s;
+  if (a.sold){
+    // البند المبيع: سطر مشطوب وشارة «مبيع»، مع تاريخ البيع ومبلغه (أو أنه بلا مبلغ).
+    s = (a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
+      + ' · '+kindOf(a.kind).label+' · مبيع';
+    if (a.soldDate) s += ' في '+dateAr(a.soldDate);
+    if (a.soldAmount!=null && num(a.soldAmount)>0) s += ' · مبلغ البيع: '+fmt(a.soldAmount)+' '+ccyName(a.soldCcy||base());
+    else s += ' · بدون مبلغ بيع';
+    if (a.ownedDate) s += '<br>امتلكه في: '+dateAr(a.ownedDate);
+  } else {
+    s = (a.grams?fmt(a.grams)+' جرام عيار '+fmt(a.karat||24):(a.ccy&&a.ccy!==base()?fmt(a.amount)+' '+ccyName(a.ccy):''))
+      + ' · '+kindOf(a.kind).label+' · '+(z==='yes'?'خاضع للزكاة':z==='debt'?'بيتخصم':'غير خاضع');
+    if (a.kind==='gold' && a.goldPurpose==='jewelry') s += ' · زينة للاستعمال';
+    if (a.kind==='owed' && a.collectible==='doubtful') s += ' · مشكوك فيه — لا يُضم حتى يُقبض';
+    if (a.kind==='invest' && a.investPurpose==='hold') s += ' · اقتناء للريع (تُحسب القيمة الكاملة — الأحوط)';
+    if (a.kind==='debt' && a.totalBalance) s += '<br>إجمالي رصيد القرض: '+fmt(a.totalBalance)+' '+ccyName(a.ccy||base())+' (للعرض فقط)';
+    if (a.ownedDate){
+      const dd = hawlDueDate(a.ownedDate);
+      s += '<br>امتلكه في: '+dateAr(a.ownedDate);
+      if (dd) s += ' · ميعاد حوله: '+dateAr(dd);
+    }
   }
-  return '<div class="entry"><div><div class="t">'+fmt(idx+1)+'. '+esc(a.name)+': '+(v==null?'السعر مش متاح':fmt(v)+' '+cur())+'</div>'
+  const title = fmt(idx+1)+'. '+esc(a.name)+': '+(v==null?'السعر مش متاح':fmt(v)+' '+cur());
+  const titleHtml = a.sold ? '<span class="strike">'+title+'</span> <span class="badge-sold">مبيع</span>' : title;
+  let btns;
+  if (a.sold) btns = '<button class="btn ghost small" data-unsell="ast:'+a.id+'">إلغاء البيع</button>'+delBtn('ast', a.id);
+  else if (a.kind==='debt') btns = editBtn('ast', a.id)+delBtn('ast', a.id);
+  else btns = editBtn('ast', a.id)+sellBtn(a.id)+delBtn('ast', a.id);
+  return '<div class="entry'+(a.sold?' sold':'')+'"><div><div class="t">'+titleHtml+'</div>'
     + '<div class="s">'+s+'</div></div>'
-    + '<div style="display:flex;gap:6px;flex-shrink:0">'+editBtn('ast', a.id)+delBtn('ast', a.id)+'</div></div>';
+    + '<div style="display:flex;gap:6px;flex-shrink:0">'+btns+'</div></div>';
+}
+function sellBtn(id){
+  return '<button class="btn ghost small" data-sellask="ast:'+id+'">تسييل</button>';
+}
+/* ---------- نموذج التسييل / البيع ---------- */
+// البند المبيع يفضل ظاهرًا في قائمته مشطوبًا وعليه شارة «مبيع»، ويخرج من
+// الحول والزكاة تمامًا. السؤال الصريح (زي سؤال بداية الحول): «تحب تضيف
+// مبلغ التسييل / البيع للمدخرات كمبالغ نقدية؟» — نعم تضيف المبلغ كنقد
+// بنفس تاريخ امتلاك البند الأصلي فيكمل الحول، ولا تعلّمه مبيعًا بس.
+// ولو اختار نعم وساب المبلغ فاضي، يبقى مبيع بس من غير نقد.
+function sellFormHtml(){
+  const a = S.assets.find(x=>String(x.id)===String(S.sellId));
+  if (!a) return '';
+  const f = S.sellForm;
+  let h = '<div class="card"><h2>تسييل: '+esc(a.name||kindOf(a.kind).label)+'</h2>';
+  h += '<p class="hint">البند ده هيتعلّم كمبيع وهيخرج من الحول والزكاة. لو ضفت مبلغ البيع هيتضاف كمدخرات نقدية بنفس تاريخ امتلاك البند الأصلي'+(a.ownedDate?' ('+dateAr(a.ownedDate)+')':'')+'، فالحول بيكمل مش بيبتدي من الأول.</p>';
+  h += '<label>تحب تضيف مبلغ التسييل / البيع للمدخرات كمبالغ نقدية؟</label>'
+    + '<div class="hawlq"><label><input type="radio" name="sell_addCash" value="yes"'+(f.addCash?' checked':'')+'> نعم</label>'
+    + '<label><input type="radio" name="sell_addCash" value="no"'+(!f.addCash?' checked':'')+'> لا</label></div>'
+    + '<p class="hint">لو اخترت «نعم» الحول ما بينقطعش: المبلغ بيتضاف للمدخرات بنفس تاريخ امتلاك البند الأصلي فيكمل حوله. ولو اخترت «لا» فحول البند ده بينقطع، لأنه خرج من مالك ولم يعُد محسوبًا.</p>';
+  if (f.addCash){
+    h += '<label>مبلغ البيع ('+cur()+')</label><input inputmode="decimal" id="sell_amount" value="'+esc(f.amount)+'">';
+    h += '<p class="hint">لو سيبت المبلغ فاضي، البند هيتعلّم كمبيع بس من غير ما يتضاف نقد.</p>';
+  }
+  h += '<label>تاريخ البيع</label>'+datePickerHtml('sell_date', f.date, f.datePick);
+  h += '<div id="sell_err"'+(S.sellErr?' class="err"':'')+'>'+(S.sellErr?esc(S.sellErr):'')+'</div>';
+  h += '<div style="margin-top:12px"><button class="btn" id="sell_confirm">تأكيد التسييل</button>'
+    + '<button class="btn ghost" id="sell_cancel" type="button" style="margin-top:8px">إلغاء</button></div>';
+  h += '</div>';
+  return h;
+}
+function updateSellErr(){
+  const el = document.getElementById('sell_err');
+  if (!el) return;
+  el.textContent = S.sellErr || '';
+  el.className = S.sellErr ? 'err' : '';
 }
 function viewSavings(){
   let h = '<div class="callout note"><b>تاريخ بداية الحول</b>لو مدخراتك عندك من زمان وسبق وزكّيت عليها قبل كده، فتاريخ إضافتها هنا هو بداية حولها الحالي — اختر «نعم» لسؤال بداية الحول. ولو أول مرة تزكّي عليها، أو عايز تحدد تاريخ امتلاكها الأصلي، اختر «لا» وحدد التاريخ من القوائم.</div>';
   h += assetFormHtml(S.fsv, SAV_KIND_OBJS, 'sv', 'editSav', 'أضف مدخرات', 'الذهب بالجرام والعملات الأجنبية بيتقيّموا بسعر لحظي وبيتحدّثوا مع كل تحديث للأسعار. والمال المدخر لشراء بيت يبقى زكاتيًا حتى تشتري البيت فعلًا.');
+  if (S.sellId) h += sellFormHtml();
+  if (S.sellMsg) h += '<div class="callout note">'+esc(S.sellMsg)+'</div>';
   const items = S.assets.filter(a=>SAV_KINDS.includes(a.kind));
   h += '<div class="card"><h2>المدخرات ('+fmt(items.length)+')</h2>';
   if (!items.length) h += '<p class="hint">لسه مفيش مدخرات مسجلة.</p>';
   else h += items.map((a,i)=>assetEntryHtml(a,i)).join('');
-  h += '</div>';
-  h += '<div class="card"><h2>سجل الدخل السابق ('+fmt(S.incomes.length)+')</h2>';
-  h += '<p class="hint">صفحة الدخل اتلغت، والدخل القديم محفوظ هنا للاطلاع بس — الدخل نفسه مش بتتحسب عليه زكاة، واللي بيتحسب هو المدخرات.</p>';
-  if (!S.incomes.length) h += '<p class="hint">مفيش دخل قديم مسجل.</p>';
-  else {
-    const incBase = S.incomes.reduce((t,i)=>{const c=i.ccy||base(); return t+(c===base()?i.amount:(i.conv&&i.rate?i.amount*i.rate:0));},0);
-    const kept = {};
-    S.incomes.forEach(i=>{const cc=i.ccy||base(); if(cc!==base()&&!(i.conv&&i.rate)) kept[cc]=(kept[cc]||0)+i.amount;});
-    const keptText = Object.entries(kept).map(([k,v])=>fmt(v)+' '+ccyName(k)).join(' + ');
-    h += '<div class="facts">'+fact('الإجمالي', fmt(incBase)+' '+cur()+(keptText?' + '+keptText:''))+'</div>';
-    h += S.incomes.map(i=>'<div class="entry"><div><div class="t">'+esc(i.source)+': '+fmt(i.amount)+' '+ccyName(i.ccy||base())+(i.conv&&i.rate?' ≈ '+fmt(i.amount*i.rate)+' '+cur():'')+'</div>'
-      + '<div class="s">'+dateAr(i.date)+(i.ccy&&i.ccy!==base()?(i.conv?' · اتحوّل بسعر وقت التسجيل':' · بعملته الأصلية'):'')+'</div></div>'
-      + delBtn('inc', i.id) + '</div>').join('');
-  }
   h += '</div>';
   return h;
 }
 function viewProperties(){
   let h = '<div class="callout note"><b>تاريخ بداية الحول</b>لو الممتلكات عندك من زمان وسبق وزكّيت عليها، فتاريخ إضافتها هو بداية حولها الحالي — اختر «نعم» لسؤال بداية الحول.</div>';
   h += assetFormHtml(S.fpr, PROP_KIND_OBJS, 'pr', 'editProp', 'أضف ممتلكات أو ديون', 'بضاعة التجارة خاضعة للزكاة بقيمتها، والسكن والعربية والأثاث للاستخدام غير خاضعة، والديون المستحقة عليك بتتخصم من المال الخاضع.');
+  if (S.sellId) h += sellFormHtml();
+  if (S.sellMsg) h += '<div class="callout note">'+esc(S.sellMsg)+'</div>';
   const props = S.assets.filter(a=>a.kind==='home'||a.kind==='trade');
   h += '<div class="card"><h2>الممتلكات ('+fmt(props.length)+')</h2>';
   if (!props.length) h += '<p class="hint">لسه مفيش ممتلكات مسجلة.</p>';
@@ -1068,8 +1123,7 @@ function viewSettings(){
     + '<option value="manual"'+(S.st.mode==='manual'?' selected':'')+'>أدخله بنفسي</option></select>';
   if (S.st.mode==='gold'){
     h += '<label>عيار الذهب للنصاب</label><select id="st_karat">'
-      + '<option value="24"'+(S.st.karat==='24'?' selected':'')+'>عيار ٢٤</option>'
-      + '<option value="21"'+(S.st.karat==='21'?' selected':'')+'>عيار ٢١</option></select>';
+      + '<option value="24"'+(S.st.karat==='24'?' selected':'')+'>عيار ٢٤</option></select>';
     h += '<label>عدد جرامات النصاب</label><input inputmode="decimal" id="st_grams" value="'+esc(S.st.grams)+'">';
     h += '<label>سعر جرام احتياطي ('+cur()+') لو الأسعار اللحظية مش متاحة</label><input inputmode="decimal" id="st_goldPrice" value="'+esc(S.st.goldPrice)+'">';
     h += '<p class="hint">الشائع ٨٥ جرام ذهب عيار ٢٤ (أو ما يعادله). السعر بيتجاب تلقائيًا، والرقم اليدوي بيتستخدم بس لو الاتصال فشل.</p>';
@@ -1077,7 +1131,7 @@ function viewSettings(){
       + '<option value="lower"'+(S.st.nisabBasis==='lower'?' selected':'')+'>أدنى النصابين — ذهب أو فضة، أيهما أقل (الأحوط للفقراء)</option>'
       + '<option value="gold"'+(S.st.nisabBasis==='gold'?' selected':'')+'>ذهب فقط — 85 جم</option>'
       + '<option value="silver"'+(S.st.nisabBasis==='silver'?' selected':'')+'>فضة فقط — 595 جم</option></select>';
-    h += '<p class="hint">وفق قول المجامع المعاصرة (مجمع الفقه برابطة العالم الإسلامي، اللجنة الدائمة 13/444): نصاب النقود أدنى النصابين من ذهب (85 جم) أو فضة (595 جم)، والفضة أرخص بكثير فعمليًا النصاب قيمة الفضة. ملاحظة: دار الإفتاء المصرية تعتبر نصاب النقود قيمة 85 جم عيار 21.</p>';
+    h += '<p class="hint">وفق قول المجامع المعاصرة (مجمع الفقه برابطة العالم الإسلامي، اللجنة الدائمة 13/444): نصاب النقود أدنى النصابين من ذهب (85 جم عيار 24) أو فضة (595 جم)، والفضة أرخص بكثير فعمليًا النصاب قيمة الفضة.</p>';
   } else {
     h += '<label>النصاب ('+cur()+')</label><input inputmode="decimal" id="st_manualNisab" value="'+esc(S.st.manualNisab)+'">';
   }
@@ -1103,7 +1157,7 @@ function editBtn(kind, id){
 }
 function viewAbout(){
   let h = '<div class="card"><h2>ما هي الزكاة؟</h2>'
-    + '<p style="font-size:14.5px;margin:6px 0">الزكاة فريضة مالية فرضها الله على المسلم، وهي قدرٌ معلوم من المال يُخرَج لمستحقيه بشروط مخصوصة. في هذا التطبيق: ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك)، بعد بلوغ النصاب (حسب أساس النصاب في الإعدادات: أدنى قيمتي 85 جم ذهب أو 595 جم فضة، أو أحدهما) ومرور حول هجري كامل.</p>'
+    + '<p style="font-size:14.5px;margin:6px 0">الزكاة فريضة مالية فرضها الله على المسلم، وهي قدرٌ معلوم من المال يُخرَج لمستحقيه بشروط مخصوصة. في هذا التطبيق: ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك)، بعد بلوغ النصاب (حسب أساس النصاب في الإعدادات: أدنى قيمتي 85 جم ذهب عيار 24 أو 595 جم فضة، أو أحدهما) ومرور حول هجري كامل.</p>'
     + '<p style="font-size:14.5px;margin:6px 0">والزكاة في اللغة تعني النماء والطهارة والبركة، فهي تطهّر المال وتنمّيه.</p></div>';
   h += '<div class="card"><h2>مكانتها في الإسلام</h2>'
     + '<p style="font-size:14.5px;margin:6px 0">الزكاة ركنٌ من أركان الإسلام الخمسة، وقرنها الله بالصلاة في مواضع كثيرة من القرآن.</p>'
@@ -1410,7 +1464,13 @@ function bindAssetForm(p, fkey, ekey){
       f.name=''; f.amount=''; f.totalBalance='';
     }
     f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade';
-    if (S[ekey]) S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
+    if (S[ekey]){
+      // لو البند المعدَّل كان مبيعًا، يفضل مبيعًا ببيانات بيعه — التعديل
+      // لا يلغي البيع بصمت (زر التعديل مخفي أصلًا للبنود المبيعة).
+      const old = S.assets.find(x=>String(x.id)===String(S[ekey]));
+      if (old && old.sold) Object.assign(rec, { sold:true, soldDate:old.soldDate, soldAmount:old.soldAmount, soldCcy:old.soldCcy, soldCashId:old.soldCashId });
+      S.assets = S.assets.map(x=>String(x.id)===String(S[ekey])?rec:x);
+    }
     else S.assets = [...S.assets, rec];
     S[ekey]=null; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true;
     render(); scheduleSave();
@@ -1418,11 +1478,93 @@ function bindAssetForm(p, fkey, ekey){
   on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true; f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade'; f.totalBalance=''; render(); });
 }
 
+/* ---------- ربط نموذج التسييل ---------- */
+function bindSellForm(){
+  const on = (id, ev, fn) => { const el=document.getElementById(id); if(el) el.addEventListener(ev, fn); };
+  document.querySelectorAll('input[name="sell_addCash"]').forEach(r=>r.addEventListener('change', ()=>{
+    S.sellForm.addCash = r.value==='yes';
+    S.sellErr='';
+    render();
+  }));
+  on('sell_amount','input', e=>{S.sellForm.amount=e.target.value;});
+  bindDatePicker('sell_date', (v, err)=>{
+    const g = id => { const el=document.getElementById(id); return el ? (+el.value||0) : 0; };
+    const pick = { d:g('sell_date_d'), m:g('sell_date_m'), y:g('sell_date_y') };
+    S.sellForm.datePick = (pick.d||pick.m||pick.y) ? pick : null;
+    if (err){ S.sellErr = err; updateSellErr(); return; }
+    if (v === null){ if (S.sellErr){ S.sellErr=''; updateSellErr(); } return; }
+    S.sellForm.date = v;
+    if (S.sellErr){ S.sellErr=''; updateSellErr(); }
+  });
+  on('sell_confirm','click', ()=>{
+    const a = S.assets.find(x=>String(x.id)===String(S.sellId)); if(!a){ S.sellId=null; render(); return; }
+    const amt = num(S.sellForm.amount || domVal('sell_amount'));
+    const r = dpRead('sell_date');
+    if (r.partial){ S.sellErr=PARTIAL_DATE_ERR; updateSellErr(); render(); return; }
+    let date = S.sellForm.date || today();
+    if (r.complete){
+      date = validPastDate(r.value);
+      if (!date){ S.sellErr=FUTURE_DATE_ERR; updateSellErr(); render(); return; }
+    }
+    S.sellErr='';
+    a.sold = true; a.soldDate = date;
+    if (S.sellForm.addCash && amt>0){
+      a.soldAmount = amt; a.soldCcy = base();
+      const cashId = uid();
+      a.soldCashId = cashId;
+      // مبلغ البيع يتضاف كمدخرات نقدية بنفس تاريخ امتلاك البند الأصلي،
+      // فالحول بيكمل من التاريخ الأصلي مش بيبتدي من النهاردة.
+      S.assets = [...S.assets, { id:cashId, kind:'cash', name:'تسييل: '+(a.name||kindOf(a.kind).label), amount:amt, ccy:base(), ownedDate:a.ownedDate||'' }];
+    } else {
+      a.soldAmount = null; a.soldCcy = ''; a.soldCashId = null;
+    }
+    S.sellId=null; S.sellForm={addCash:true,amount:'',date:today(),datePick:null};
+    render(); scheduleSave();
+  });
+  on('sell_cancel','click', ()=>{ S.sellId=null; S.sellErr=''; S.sellForm={addCash:true,amount:'',date:today(),datePick:null}; render(); });
+}
+
 function bindApp(){
   document.getElementById('signout').addEventListener('click', signOut);
   document.getElementById('refreshBtn').addEventListener('click', ()=>refreshRates(true));
-  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click', ()=>{ S.tab=b.getAttribute('data-tab'); S.formErr=''; render(); }));
+  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click', ()=>{ S.tab=b.getAttribute('data-tab'); S.formErr=''; S.sellId=null; S.sellErr=''; S.sellMsg=''; render(); }));
   document.querySelectorAll('[data-delask]').forEach(b=>b.addEventListener('click', ()=>{ S.delConfirm=b.getAttribute('data-delask'); render(); }));
+  // التسييل: يفتح نموذج البيع معبأً بالقيمة الحالية والتاريخ اليوم،
+  // ويبدّل التبويب لصفحة البند.
+  document.querySelectorAll('[data-sellask]').forEach(b=>b.addEventListener('click', ()=>{
+    const [,id] = b.getAttribute('data-sellask').split(':');
+    const a = S.assets.find(x=>String(x.id)===id); if(!a || a.sold || a.kind==='debt') return;
+    S.sellId = id;
+    const v = assetValue(a);
+    S.sellForm = { addCash:true, amount: v!=null ? String(Math.round(v*100)/100) : '', date: today(), datePick:null };
+    S.sellErr=''; S.sellMsg='';
+    S.tab = SAV_KINDS.includes(a.kind) ? 'sav' : 'prop';
+    render();
+  }));
+  // إلغاء البيع: يرجّع البند زي ما كان، ويمسح مبلغ التسييل المرتبط به
+  // بشرط واحد — أن المبلغ لسه زي ما اتسجّل بالظبط (لم يُحذف ولم يُعدَّل
+  // ولم يُسيَّل هو نفسه). لو اتغيّر، نسيبه زي ما هو ونقول للمستخدم.
+  document.querySelectorAll('[data-unsell]').forEach(b=>b.addEventListener('click', ()=>{
+    const [,id] = b.getAttribute('data-unsell').split(':');
+    const a = S.assets.find(x=>String(x.id)===id); if(!a || !a.sold) return;
+    const hadCash = !!a.soldCashId;
+    let removedCash = false;
+    if (hadCash){
+      const ci = S.assets.findIndex(x=>String(x.id)===String(a.soldCashId));
+      if (ci!==-1){
+        const cash = S.assets[ci];
+        const expectedName = 'تسييل: '+(a.name||kindOf(a.kind).label);
+        if (!cash.sold && cash.kind==='cash' && num(cash.amount)===num(a.soldAmount) && (cash.ccy||base())===(a.soldCcy||base()) && (cash.ownedDate||'')===(a.ownedDate||'') && cash.name===expectedName){
+          S.assets.splice(ci,1); removedCash = true;
+        }
+      }
+    }
+    delete a.sold; delete a.soldDate; delete a.soldAmount; delete a.soldCcy; delete a.soldCashId;
+    S.sellMsg = !hadCash ? 'تم إلغاء البيع ورجع البند زي ما كان.'
+      : removedCash ? 'تم إلغاء البيع ورجع البند زي ما كان، واتمسح مبلغ التسييل من المدخرات.'
+      : 'تم إلغاء البيع ورجع البند زي ما كان. مبلغ التسييل كان اتعدّل أو اتمسح قبل كده، فسيبناه زي ما هو ومتمسحش حاجة.';
+    render(); scheduleSave();
+  }));
   document.querySelectorAll('[data-delgo]').forEach(b=>b.addEventListener('click', ()=>{
     const [kind,id] = b.getAttribute('data-delgo').split(':');
     if (kind==='inc') S.incomes = S.incomes.filter(x=>String(x.id)!==id);
@@ -1462,6 +1604,7 @@ function bindApp(){
   }
   if (S.tab==='sav') bindAssetForm('sv', 'fsv', 'editSav');
   if (S.tab==='prop') bindAssetForm('pr', 'fpr', 'editProp');
+  if (S.sellId && (S.tab==='sav' || S.tab==='prop')) bindSellForm();
   if (S.tab==='pay'){
     // قوائم التاريخ المنسدلة: الالتزام فوري عند اكتمال الاختيارات الثلاثة
     // بتاريخ صحيح، والاختيار غير المكتمل لا يغيّر شيئًا ولا يُظهر خطأً بعد.
@@ -1528,7 +1671,7 @@ function bindApp(){
     on('wipe','click', async ()=>{
       if (!confirm('متأكد؟ هيتمسح كل اللي سجلته على حسابك.')) return;
       S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS};
-      S.editSav=S.editProp=S.editPay=null;
+      S.editSav=S.editProp=S.editPay=null; S.sellId=null; S.sellErr=''; S.sellMsg='';
       await saveNow(); render();
     });
   }
@@ -1550,7 +1693,7 @@ async function boot(){
     const had = !!S.session, has = !!session;
     S.session = session;
     if (!had && has){ S.view='app'; render(); await firstLoad(); syncFormCcy(); render(); refreshRates(false); }
-    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.showPrivacy=false; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; S.loadError=''; render(); }
+    else if (had && !has){ S.view='auth'; S.authMode='login'; S.authErr=''; S.authMsg=''; S.showPrivacy=false; S.incomes=[]; S.assets=[]; S.pays=[]; S.st={...DEFAULT_SETTINGS}; S.dataLoaded=false; S.loadError=''; S.sellId=null; S.sellErr=''; S.sellMsg=''; render(); }
   });
   document.addEventListener('focusout', ()=>setTimeout(flushDeferredRender, 50));
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && S.session) refreshRates(false); });
