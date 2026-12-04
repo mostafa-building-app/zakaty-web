@@ -216,8 +216,8 @@ let S = {
   rates: { ts:0, date:'', usd:{} },
   ratePhase: 'idle', rateMsg: '',
   saveState: 'saved',        // saved | saving | error
-  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true, goldPurpose:'save', collectible:'sure', investPurpose:'trade', totalBalance:'' },
-  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true, goldPurpose:'save', collectible:'sure', investPurpose:'trade', totalBalance:'' },
+  fsv: { kind:'cash', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true, goldPurpose:'save', collectible:'sure', investPurpose:'trade', homePurpose:'personal', totalBalance:'' },
+  fpr: { kind:'home', name:'', amount:'', ccy:'EGP', grams:'', karat:'21', ownedDate:'', hawlToday:true, goldPurpose:'save', collectible:'sure', investPurpose:'trade', homePurpose:'personal', totalBalance:'' },
   fp: { date: today(), to:'', amount:'', ccy:'EGP' },
   fpDateErr: '',
   formErr: '',
@@ -372,9 +372,12 @@ function hawlDueDate(v){
 }
 // التصنيف الفعلي للبند بعد خيارات الفتوى: ذهب الزينة للاستعمال ودين
 // مشكوك فيه لا يُضمان للوعاء (يُعاملان كغير خاضعين)؛ الباقي كما هو.
-// البنود القديمة بلا خيارات محفوظة تُعامل بالافتراضي (زكاتي/مضمون).
+// والعقار (home) حسب غرضه: للاستثمار/للبيع خاضع بكامل قيمته، والمؤجر
+// والاستخدام الشخصي غير خاضعين — والبنود القديمة بلا غرض محفوظ تُعامل
+// كاستخدام شخصي (غير خاضع) فلا يتغير حسابها.
 function effectiveZakat(a){
   if (a.sold) return 'sold'; // البند المبيع خرج من الحساب تمامًا (تاريخ، مش ملك حالي)
+  if (a.kind==='home' && a.homePurpose==='invest') return 'yes';
   const z = kindOf(a.kind).zakat;
   if (z==='yes'){
     if (a.kind==='gold' && a.goldPurpose==='jewelry') return 'no';
@@ -736,6 +739,8 @@ function assetCsvNote(a){
   if (a.kind==='gold' && a.goldPurpose==='jewelry') n+=' · زينة للاستعمال (غير زكاتي)';
   if (a.kind==='owed' && a.collectible==='doubtful') n+=' · مشكوك فيه (لا يُضم حتى يُقبض)';
   if (a.kind==='invest' && a.investPurpose==='hold') n+=' · اقتناء للريع (تُحسب القيمة الكاملة)';
+  if (a.kind==='home' && a.homePurpose==='invest') n+=' · للاستثمار / للبيع (زكاتي بكامل القيمة)';
+  if (a.kind==='home' && a.homePurpose==='rented') n+=' · مؤجر (القيمة غير زكاتية — الإيجار المدخر زكاتي)';
   if (a.kind==='debt' && a.totalBalance) n+=' · إجمالي القرض: '+a.totalBalance+' '+(a.ccy||base());
   return n;
 }
@@ -950,7 +955,14 @@ function assetFormHtml(f, kinds, p, ekey, title, hint){
     }
   }
   if (f.kind==='home'){
-    h += '<p class="hint">العقار المؤجر: قيمته غير زكاتية، والإيجار المدخر يُدخل كنقد في المدخرات (دار الإفتاء المصرية، فتوى 5577 لسنة 2021).</p>';
+    h += '<label>الغرض</label><select id="'+p+'_homePurpose">'
+      + '<option value="personal"'+(f.homePurpose!=='rented'&&f.homePurpose!=='invest'?' selected':'')+'>استخدام شخصي (غير زكاتي)</option>'
+      + '<option value="rented"'+(f.homePurpose==='rented'?' selected':'')+'>مؤجر يدر دخل (قيمته غير زكاتية)</option>'
+      + '<option value="invest"'+(f.homePurpose==='invest'?' selected':'')+'>للاستثمار / للبيع — متاجرة (زكاتي بكامل القيمة)</option></select>';
+    if (f.homePurpose==='rented')
+      h += '<p class="hint">العقار المؤجر: قيمته غير زكاتية، والإيجار المدخر يُدخل كنقد في المدخرات (دار الإفتاء المصرية، فتوى 5577 لسنة 2021).</p>';
+    if (f.homePurpose==='invest')
+      h += '<p class="hint">العقار المعد للبيع (متاجرة): زكاته 2.5% من قيمته السوقية كاملة بعد تمام الحول.</p>';
   }
   // سؤال بداية الحول: «نعم» (الافتراضي عند الإضافة) تعني بداية الحول
   // تاريخ الإضافة (اليوم) — وهو الشائع لمال مملوك من زمان وسُبق تزكيته —
@@ -991,6 +1003,8 @@ function assetEntryHtml(a, idx){
     if (a.kind==='gold' && a.goldPurpose==='jewelry') s += ' · زينة للاستعمال';
     if (a.kind==='owed' && a.collectible==='doubtful') s += ' · مشكوك فيه — لا يُضم حتى يُقبض';
     if (a.kind==='invest' && a.investPurpose==='hold') s += ' · اقتناء للريع (تُحسب القيمة الكاملة — الأحوط)';
+    if (a.kind==='home' && a.homePurpose==='invest') s += ' · للاستثمار / للبيع (متاجرة)';
+    if (a.kind==='home' && a.homePurpose==='rented') s += ' · مؤجر — قيمته غير زكاتية';
     if (a.kind==='debt' && a.totalBalance) s += '<br>إجمالي رصيد القرض: '+fmt(a.totalBalance)+' '+ccyName(a.ccy||base())+' (للعرض فقط)';
     if (a.ownedDate){
       const dd = hawlDueDate(a.ownedDate);
@@ -1015,18 +1029,18 @@ function sellBtn(id){
 // البند المبيع يفضل ظاهرًا في قائمته مشطوبًا وعليه شارة «مبيع»، ويخرج من
 // الحول والزكاة تمامًا. السؤال الصريح (زي سؤال بداية الحول): «تحب تضيف
 // مبلغ التسييل / البيع للمدخرات كمبالغ نقدية؟» — نعم تضيف المبلغ كنقد
-// بنفس تاريخ امتلاك البند الأصلي فيكمل الحول، ولا تعلّمه مبيعًا بس.
+// دخل بتاريخ البيع، فيبتدي حوله من تاريخ دخوله كاش، ولا تعلّمه مبيعًا بس.
 // ولو اختار نعم وساب المبلغ فاضي، يبقى مبيع بس من غير نقد.
 function sellFormHtml(){
   const a = S.assets.find(x=>String(x.id)===String(S.sellId));
   if (!a) return '';
   const f = S.sellForm;
   let h = '<div class="card"><h2>تسييل: '+esc(a.name||kindOf(a.kind).label)+'</h2>';
-  h += '<p class="hint">البند ده هيتعلّم كمبيع وهيخرج من الحول والزكاة. لو ضفت مبلغ البيع هيتضاف كمدخرات نقدية بنفس تاريخ امتلاك البند الأصلي'+(a.ownedDate?' ('+dateAr(a.ownedDate)+')':'')+'، فالحول بيكمل مش بيبتدي من الأول.</p>';
+  h += '<p class="hint">البند ده هيتعلّم كمبيع وهيخرج من الحول والزكاة. لو ضفت مبلغ البيع هيتضاف كمدخرات نقدية بتاريخ البيع، فحوله بيبتدي من تاريخ دخوله كاش.</p>';
   h += '<label>تحب تضيف مبلغ التسييل / البيع للمدخرات كمبالغ نقدية؟</label>'
     + '<div class="hawlq"><label><input type="radio" name="sell_addCash" value="yes"'+(f.addCash?' checked':'')+'> نعم</label>'
     + '<label><input type="radio" name="sell_addCash" value="no"'+(!f.addCash?' checked':'')+'> لا</label></div>'
-    + '<p class="hint">لو اخترت «نعم» الحول ما بينقطعش: المبلغ بيتضاف للمدخرات بنفس تاريخ امتلاك البند الأصلي فيكمل حوله. ولو اخترت «لا» فحول البند ده بينقطع، لأنه خرج من مالك ولم يعُد محسوبًا.</p>';
+    + '<p class="hint">لو اخترت «نعم» المبلغ بيتضاف للمدخرات كمبالغ نقدية، وحوله بيبتدي من تاريخ دخوله كاش (تاريخ البيع). ولو اخترت «لا» فحول البند ده بينقطع، لأنه خرج من مالك ولم يعُد محسوبًا.</p>';
   if (f.addCash){
     h += '<label>مبلغ البيع ('+cur()+')</label><input inputmode="decimal" id="sell_amount" value="'+esc(f.amount)+'">';
     h += '<p class="hint">لو سيبت المبلغ فاضي، البند هيتعلّم كمبيع بس من غير ما يتضاف نقد.</p>';
@@ -1058,7 +1072,7 @@ function viewSavings(){
 }
 function viewProperties(){
   let h = '<div class="callout note"><b>تاريخ بداية الحول</b>لو الممتلكات عندك من زمان وسبق وزكّيت عليها، فتاريخ إضافتها هو بداية حولها الحالي — اختر «نعم» لسؤال بداية الحول.</div>';
-  h += assetFormHtml(S.fpr, PROP_KIND_OBJS, 'pr', 'editProp', 'أضف ممتلكات أو ديون', 'بضاعة التجارة خاضعة للزكاة بقيمتها، والسكن والعربية والأثاث للاستخدام غير خاضعة، والديون المستحقة عليك بتتخصم من المال الخاضع.');
+  h += assetFormHtml(S.fpr, PROP_KIND_OBJS, 'pr', 'editProp', 'أضف ممتلكات أو ديون', 'بضاعة التجارة خاضعة للزكاة بقيمتها، وحدّد غرض العقار: الاستخدام الشخصي غير خاضع، والمؤجر قيمته غير خاضعة والإيجار المدخّر يُدخل زكاتيًا كنقد، والمعد للبيع خاضع بكامل قيمته، والديون المستحقة عليك بتتخصم من المال الخاضع.');
   if (S.sellId) h += sellFormHtml();
   if (S.sellMsg) h += '<div class="callout note">'+esc(S.sellMsg)+'</div>';
   const props = S.assets.filter(a=>a.kind==='home'||a.kind==='trade');
@@ -1408,6 +1422,7 @@ function bindAssetForm(p, fkey, ekey){
   on(p+'_goldPurpose','change', e=>{F().goldPurpose=e.target.value;});
   on(p+'_collectible','change', e=>{F().collectible=e.target.value;});
   on(p+'_investPurpose','change', e=>{F().investPurpose=e.target.value; render();});
+  on(p+'_homePurpose','change', e=>{F().homePurpose=e.target.value; render();});
   on(p+'_total','input', e=>{F().totalBalance=e.target.value;});
   // سؤال بداية الحول: «نعم» تعني اليوم تلقائيًا وتخفي القوائم، و«لا»
   // تُظهرها (معبأة بالتاريخ الحالي إن وُجد) لاختيار التاريخ الفعلي.
@@ -1460,10 +1475,11 @@ function bindAssetForm(p, fkey, ekey){
       rec = { id:S[ekey]||uid(), kind:f.kind, name:(f.name || domVal(p+'_name') || '').trim()||kindOf(f.kind).label, amount:a, ccy:f.ccy, ownedDate };
       if (f.kind==='owed') rec.collectible = f.collectible||'sure';
       if (f.kind==='invest') rec.investPurpose = f.investPurpose||'trade';
+      if (f.kind==='home') rec.homePurpose = f.homePurpose||'personal';
       if (f.kind==='debt'){ const tb=num(f.totalBalance || domVal(p+'_total')); if (tb>0) rec.totalBalance = tb; }
       f.name=''; f.amount=''; f.totalBalance='';
     }
-    f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade';
+    f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade'; f.homePurpose='personal';
     if (S[ekey]){
       // لو البند المعدَّل كان مبيعًا، يفضل مبيعًا ببيانات بيعه — التعديل
       // لا يلغي البيع بصمت (زر التعديل مخفي أصلًا للبنود المبيعة).
@@ -1475,7 +1491,7 @@ function bindAssetForm(p, fkey, ekey){
     S[ekey]=null; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true;
     render(); scheduleSave();
   });
-  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true; f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade'; f.totalBalance=''; render(); });
+  on(p+'_cancel','click', ()=>{ S[ekey]=null; const f=F(); f.name=''; f.grams=''; f.amount=''; f.ownedDate=''; f.ownedDatePick=null; f.hawlToday=true; f.goldPurpose='save'; f.collectible='sure'; f.investPurpose='trade'; f.homePurpose='personal'; f.totalBalance=''; render(); });
 }
 
 /* ---------- ربط نموذج التسييل ---------- */
@@ -1512,9 +1528,10 @@ function bindSellForm(){
       a.soldAmount = amt; a.soldCcy = base();
       const cashId = uid();
       a.soldCashId = cashId;
-      // مبلغ البيع يتضاف كمدخرات نقدية بنفس تاريخ امتلاك البند الأصلي،
-      // فالحول بيكمل من التاريخ الأصلي مش بيبتدي من النهاردة.
-      S.assets = [...S.assets, { id:cashId, kind:'cash', name:'تسييل: '+(a.name||kindOf(a.kind).label), amount:amt, ccy:base(), ownedDate:a.ownedDate||'' }];
+      // مبلغ البيع يتضاف كمدخرات نقدية بتاريخ البيع — فهو مال جديد دخل
+      // كاش، وحوله بيبتدي من تاريخ دخوله (تاريخ البيع) مش من تاريخ
+      // امتلاك البند الأصلي.
+      S.assets = [...S.assets, { id:cashId, kind:'cash', name:'تسييل: '+(a.name||kindOf(a.kind).label), amount:amt, ccy:base(), ownedDate:date }];
     } else {
       a.soldAmount = null; a.soldCcy = ''; a.soldCashId = null;
     }
@@ -1554,7 +1571,7 @@ function bindApp(){
       if (ci!==-1){
         const cash = S.assets[ci];
         const expectedName = 'تسييل: '+(a.name||kindOf(a.kind).label);
-        if (!cash.sold && cash.kind==='cash' && num(cash.amount)===num(a.soldAmount) && (cash.ccy||base())===(a.soldCcy||base()) && (cash.ownedDate||'')===(a.ownedDate||'') && cash.name===expectedName){
+        if (!cash.sold && cash.kind==='cash' && num(cash.amount)===num(a.soldAmount) && (cash.ccy||base())===(a.soldCcy||base()) && (cash.ownedDate||'')===(a.soldDate||'') && cash.name===expectedName){
           S.assets.splice(ci,1); removedCash = true;
         }
       }
@@ -1579,7 +1596,7 @@ function bindApp(){
       const isSav = SAV_KINDS.includes(it.kind);
       const f = isSav ? S.fsv : S.fpr;
       f.kind=it.kind; f.name=it.name||''; f.amount=String(it.amount||''); f.ccy=it.ccy||base(); f.grams=it.grams!=null?String(it.grams):''; f.karat=String(it.karat||'21'); f.ownedDate=it.ownedDate||''; f.ownedDatePick=null;
-      f.goldPurpose=it.goldPurpose||'save'; f.collectible=it.collectible||'sure'; f.investPurpose=it.investPurpose||'trade'; f.totalBalance=it.totalBalance!=null&&it.totalBalance!==''?String(it.totalBalance):'';
+      f.goldPurpose=it.goldPurpose||'save'; f.collectible=it.collectible||'sure'; f.investPurpose=it.investPurpose||'trade'; f.homePurpose=it.homePurpose||'personal'; f.totalBalance=it.totalBalance!=null&&it.totalBalance!==''?String(it.totalBalance):'';
       // تعبئة سؤال بداية الحول من التاريخ المحفوظ: تاريخ اليوم يعني «نعم»،
       // وتاريخ في الماضي يعني «لا» مع تعبئة القوائم منه، وبلا تاريخ يعني
       // «لا» بقوائم فارغة — فلا يُضبط تاريخ بصمت عند التعديل.
