@@ -1,0 +1,1 @@
+{"dependencies":{"jsdom":"^31.0.1"},"description":"jsdom regression suites for zakaty-web/index.html (drives the real rendered DOM)","license":"ISC","name":"zakaty-web-tests","private":true,"scripts":{"test":"for f in tests.js tests-*.js; do node \"$f\" || exit 1; done"},"version":"1.0.0"}
