@@ -1,0 +1,29 @@
+name: Tests
+
+# NOTE on deployment: GitHub Pages for this repo is published via a
+# snapshot push tool, NOT via GitHub Actions — there is no deploy job here.
+# This workflow is the GATE: it runs the jsdom regression suites on every
+# push / PR to main. Whoever pushes (via the snapshot tool) must check
+# that this workflow is green — or run `npm test` locally in tests/ —
+# before pushing, and must include tests/ and .github/workflows/ in the
+# push manifest so the suites and the workflow travel with the app.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - run: npm ci
+        working-directory: tests
+      - run: npm test
+        working-directory: tests
