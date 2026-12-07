@@ -1548,8 +1548,15 @@ function zakatStepsHtml(c){
 function viewSummary(){
   const c = calc();
   let h = '';
-  // مراحل الزكاة أول الصفحة، قبل بطاقة الزكاة المستحقة.
+  // مراحل الزكاة أول الصفحة، قبل بطاقة الزكاة المستحقة،
+  // وتحتها مباشرة أزرار الإضافة السريعة (ذهب / مال / دفعة).
   h += zakatStepsHtml(c);
+  // إجراءات سريعة: إضافة ذهب أو مال، أو تسجيل دفعة.
+  h += '<div class="qa">'
+    + '<button type="button" class="qa-btn" id="qaGold"><span class="qa-ic">'+IC.gem+'</span>إضافة ذهب</button>'
+    + '<button type="button" class="qa-btn" id="qaCash"><span class="qa-ic">'+IC.note+'</span>إضافة مال</button>'
+    + '<button type="button" class="qa-btn" id="qaPays"><span class="qa-ic">'+IC.receipt+'</span>تسجيل دفعة</button>'
+    + '</div>';
   // بانر مرة واحدة للحسابات القائمة يعلن أساس نصابها الحالي وكيف تغيّره.
   if (!S.newAccount && !S.st.nisabBannerSeen && S.st.mode==='gold' && c.hasNisab){
     const basisLabel = c.nisabBasis==='gold' ? 'ذهب فقط — 85 جم' : c.nisabBasis==='silver' ? 'فضة فقط — 595 جم' : 'أدنى النصابين (ذهب أو فضة، أيهما أقل)';
@@ -1614,12 +1621,6 @@ function viewSummary(){
   else if (c.hawlState==='mixed') h += '<div class="callout ok"><b>جزء من الزكاة مستحق الآن وجزء معلّق</b>المستحق الآن '+fmt(c.left)+' '+cur()+(c.left===0?' (تم سداده)':'')+'، والمعلّق '+fmt(c.pendingTotal)+' '+cur()+(c.nextDueDate?' يستحق في '+dateAr(c.nextDueDate):'')+(c.nodate>0?' — وبنود بلا تاريخ امتلاك تُحسب متوقعة حتى تحدد تاريخها.':'')+'</div>';
   else h += '<div class="callout ok"><b>'+(c.due>0&&c.left===0?'تم سداد الزكاة المستحقة كاملة':'الحول اكتمل')+'</b>'+(c.due>0&&c.left===0?'':'الزكاة مستحقة الآن.')+'</div>';
   h += '</div>';
-  // إجراءات سريعة: إضافة ذهب أو مال، أو تسجيل دفعة.
-  h += '<div class="qa">'
-    + '<button type="button" class="qa-btn" id="qaGold"><span class="qa-ic">'+IC.gem+'</span>إضافة ذهب</button>'
-    + '<button type="button" class="qa-btn" id="qaCash"><span class="qa-ic">'+IC.note+'</span>إضافة مال</button>'
-    + '<button type="button" class="qa-btn" id="qaPays"><span class="qa-ic">'+IC.receipt+'</span>تسجيل دفعة</button>'
-    + '</div>';
   // صورة عامة: تفصيل الحيازات حسب النوع — كل سطر زر يفتح صفحة تفاصيل
   // ذلك النوع (كل بند باسمه وقيمته وتواريخ حوله وأزرار التعديل/التسييل).
   h += '<div class="card"><h2>صورة عامة</h2>';
