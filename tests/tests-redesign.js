@@ -59,6 +59,7 @@ function chooseHawl(window, document, prefix, yes) {
   check('R2a empty account: 4 steps, first is current', steps.length === 4 && steps[0].className.includes('now') && !steps[0].className.includes('done'));
   check('R2b step labels in order', JSON.stringify(steps.map(s => s.querySelector('.lbl').textContent.trim())) === JSON.stringify(['تسجيل المال', 'بلوغ النصاب', 'اكتمال الحول', 'السداد']), JSON.stringify(steps.map(s => s.querySelector('.lbl').textContent.trim())));
   check('R2f stepper card precedes the hero (top of the page)', (() => { const st = document.querySelector('.steps'), he = document.querySelector('.hero'); return !!st && !!he && (st.compareDocumentPosition(he) & 4) !== 0; })());
+  check('R2g quick actions also precede the hero, right after the stepper', (() => { const qa = document.querySelector('.qa'), he = document.querySelector('.hero'), st = document.querySelector('.steps'); return !!qa && !!he && !!st && (st.compareDocumentPosition(qa) & 4) !== 0 && (qa.compareDocumentPosition(he) & 4) !== 0; })());
   ev(window, DUE_CASH);
   steps = [...document.querySelectorAll('.step')];
   check('R2c due account: first 3 done, السداد is current', steps[0].className.includes('done') && steps[1].className.includes('done') && steps[2].className.includes('done') && steps[3].className.includes('now'), JSON.stringify(steps.map(s => s.className)));
