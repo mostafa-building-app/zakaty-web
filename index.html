@@ -348,19 +348,22 @@ const num = s => {
   const n = parseFloat(t);
   return Number.isFinite(n) ? n : 0;
 };
-const fmt = n => Number(n||0).toLocaleString('ar-EG',{maximumFractionDigits:2});
+// كل الأرقام المعروضة بلا كسور، والكسر يُجبَر للأعلى دائمًا (سقف)،
+ // وبأرقام غربية (1234) لا مشرقية (١٢٣٤).
+// الحساب نفسه يبقى دقيقًا؛ التقريب للعرض فقط.
+const fmt = n => Math.ceil(Number(n||0)).toLocaleString('en-US');
 const dateAr = iso => {
   const d = new Date((iso||'')+'T00:00:00');
   if (isNaN(d.getTime())) return iso||'';
-  const g = d.toLocaleDateString('ar-EG',{day:'numeric',month:'long',year:'numeric'});
+  const g = d.toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long',year:'numeric'});
   let h='';
-  try{ h = d.toLocaleDateString('ar-EG-u-ca-islamic-umalqura',{day:'numeric',month:'long',year:'numeric'}); }catch(e){}
+  try{ h = d.toLocaleDateString('ar-EG-u-ca-islamic-umalqura-nu-latn',{day:'numeric',month:'long',year:'numeric'}); }catch(e){}
   return h ? g+' ('+h+')' : g;
 };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
 // تاريخ اليوم بالهجري (أم القرى) لعرضه في الترويسة وبطاقة التقويم.
 function hijriToday(){
-  try{ return new Date().toLocaleDateString('ar-EG-u-ca-islamic-umalqura',{day:'numeric',month:'long',year:'numeric'}); }catch(e){ return ''; }
+  try{ return new Date().toLocaleDateString('ar-EG-u-ca-islamic-umalqura-nu-latn',{day:'numeric',month:'long',year:'numeric'}); }catch(e){ return ''; }
 }
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // قيمة الحقل الحية من الـ DOM كاحتياطي لحالة سباق (إعادة رسم بين الكتابة والضغطة)
@@ -1516,7 +1519,7 @@ function tabsBar(){
   return '<div class="tabs">'+tabs.map(([v,l])=>'<button data-tab="'+v+'" class="'+(S.tab===v||(v==='sum'&&S.tab==='detail')?'on':'')+'">'+l+'</button>').join('')+'</div>';
 }
 function rateStatusText(){
-  const stamp = S.rates.ts ? new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}) : '';
+  const stamp = S.rates.ts ? new Date(S.rates.ts).toLocaleString('ar-EG-u-nu-latn',{dateStyle:'medium',timeStyle:'short'}) : '';
   const srcTxt = 'العملات: '+(S.rates.fx==='live'?'حية (Coinbase)':'يومية')+' · الذهب: '+(S.rates.gold==='live'?'حي (PAXG من Coinbase)':'يومي')+' · الفضة: '+(U().xag?(S.rates.silver==='live'?'حية (gold-api)':S.rates.silver==='daily'?'يومية':'محفوظة'):'غير متاحة');
   if (S.ratePhase==='loading') return '<span class="spin"></span> جاري تحديث الأسعار…';
   if (S.ratePhase==='err') return hasRates() ? 'ما قدرناش نحدّث ('+esc(S.rateMsg)+'). آخر أسعار محفوظة من '+esc(stamp)+'.' : 'ما قدرناش نجيب الأسعار ('+esc(S.rateMsg)+').';
@@ -1579,7 +1582,7 @@ function viewSummary(){
   if (c.hasNisab){
     let notice = '<div class="callout note"><b>محسوبة بأسعار اليوم</b>الزكاة تُقوَّم شرعًا بسعر يوم تمام الحول، لا بسعر يوم العرض أو الدفع — والأرقام هنا محسوبة بأسعار اليوم.';
     if (S.st.mode==='gold' && S.rates.ts)
-      notice += '<br>سعر جرام الذهب عيار '+fmt(c.karatN)+' المستخدم: '+fmt(c.goldPriceUsed)+' '+cur()+' (آخر تحديث للأسعار: '+esc(new Date(S.rates.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}))+').';
+      notice += '<br>سعر جرام الذهب عيار '+fmt(c.karatN)+' المستخدم: '+fmt(c.goldPriceUsed)+' '+cur()+' (آخر تحديث للأسعار: '+esc(new Date(S.rates.ts).toLocaleString('ar-EG-u-nu-latn',{dateStyle:'medium',timeStyle:'short'}))+').';
     if (c.dueItems.length)
       notice += '<br>البنود المستحقة الآن وتواريخ حولها: '+c.dueItems.map(it=>esc(it.name)+' — ميعاد حوله '+dateAr(it.dueDate)).join('؛ ')+'.';
     notice += '</div>';
@@ -2142,7 +2145,7 @@ function editBtn(kind, id){
 }
 function viewAbout(){
   let h = '<div class="card"><h2>ما هي الزكاة؟</h2>'
-    + '<p style="font-size:14.5px;margin:6px 0">الزكاة فريضة مالية فرضها الله على المسلم، وهي قدرٌ معلوم من المال يُخرَج لمستحقيه بشروط مخصوصة. في هذا التطبيق: ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك)، بعد بلوغ النصاب (حسب أساس النصاب في الإعدادات: أدنى قيمتي 85 جم ذهب عيار 24 أو 595 جم فضة، أو أحدهما) ومرور حول هجري كامل.</p>'
+    + '<p style="font-size:14.5px;margin:6px 0">الزكاة فريضة مالية فرضها الله على المسلم، وهي قدرٌ معلوم من المال يُخرَج لمستحقيه بشروط مخصوصة. في هذا التطبيق: 2.5% من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك)، بعد بلوغ النصاب (حسب أساس النصاب في الإعدادات: أدنى قيمتي 85 جم ذهب عيار 24 أو 595 جم فضة، أو أحدهما) ومرور حول هجري كامل.</p>'
     + '<p style="font-size:14.5px;margin:6px 0">والزكاة في اللغة تعني النماء والطهارة والبركة، فهي تطهّر المال وتنمّيه.</p></div>';
   h += '<div class="card"><h2>ما الذي يحسبه التطبيق؟ (نطاق التغطية)</h2>'
     + '<p style="font-size:14.5px;margin:6px 0">التطبيق يحسب زكاة النقود والذهب والفضة وعروض التجارة والأسهم والديون بنسبة 2.5% عند تمام الحول.</p>'
@@ -2345,7 +2348,7 @@ function render(){
       + '</form>'
       + (isLogin?'<div style="margin-top:10px"><button class="btn ghost" id="forgot" type="button">نسيت كلمة السر؟ أرسل لينك إعادة التعيين</button></div>':'<p class="hint center">بإنشائك حسابًا بتوافق إن التطبيق أداة مساعدة للأفراد، ومش فتوى.</p><p class="hint center">بعد التسجيل ممكن يوصلك إيميل تأكيد — افتحه عشان تفعّل حسابك.</p>')
       + '</div>'
-      + '<div class="card"><h2>إزاي بيحسب؟</h2><p class="hint" style="font-size:13.5px">الزكاة ٢٫٥٪ من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك) بعد ما يبلغ النصاب (حسب أساس النصاب في الإعدادات) ويعدّي عليه حول هجري. أسعار العملات والذهب والفضة بتتجاب لحظيًا من مصادر عامة وهي مرجعية مش سعر بنك أو صايغ.</p></div>'
+      + '<div class="card"><h2>إزاي بيحسب؟</h2><p class="hint" style="font-size:13.5px">الزكاة 2.5% من صافي المال الخاضع (المدخرات والذهب والاستثمارات ناقص الديون المستحقة عليك) بعد ما يبلغ النصاب (حسب أساس النصاب في الإعدادات) ويعدّي عليه حول هجري. أسعار العملات والذهب والفضة بتتجاب لحظيًا من مصادر عامة وهي مرجعية مش سعر بنك أو صايغ.</p></div>'
       + '<p class="foot">زكاتي · أداة توعوية للأفراد، وليست فتوى. لحالتك الخاصة راجع عالمًا أو دار الإفتاء.</p>'
       + '<p class="center"><button class="linkbtn" id="privacyLink" type="button">الخصوصية وحماية البيانات</button></p>'
       + (S.showPrivacy ? '<div class="overlay"><div class="sheet"><div style="margin-bottom:10px"><button class="btn" id="privacyClose" type="button" style="background:#fff;color:var(--ink)">✕ إغلاق</button></div>'+viewPrivacy()+'</div></div>' : '')
@@ -2380,7 +2383,7 @@ function render(){
   let draftBanner = '';
   if (S.draftOffer){
     draftBanner = '<div class="callout warn"><b>لقينا مسودة محفوظة على جهازك أحدث من نسخة السحابة</b>'
-      + 'آخر تعديل فيها بتاريخ '+esc(new Date(S.draftOffer.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'}))+'. لو استرجعتها هتستبدل بيانات السحابة الحالية.'
+      + 'آخر تعديل فيها بتاريخ '+esc(new Date(S.draftOffer.ts).toLocaleString('ar-EG-u-nu-latn',{dateStyle:'medium',timeStyle:'short'}))+'. لو استرجعتها هتستبدل بيانات السحابة الحالية.'
       + '<div style="margin-top:10px;display:flex;gap:8px"><button class="btn small" id="restoreDraft" type="button">استرجاع المسودة</button>'
       + '<button class="btn ghost small" id="dismissDraft" type="button">تجاهلها</button></div></div>';
   }
@@ -2405,7 +2408,7 @@ function render(){
     + tabsBar()
     + body
     + '<div class="callout infocard"><b>ملاحظات</b>بياناتك محفوظة على حسابك ومتزامنة بين أجهزتك. أسعار العملات والذهب من مصادر عامة مرجعية، مش سعر بنك أو صايغ. التطبيق يحسب زكاة النقود والذهب والفضة وعروض التجارة والأسهم والديون بنسبة 2.5% عند تمام الحول، ولا يغطي زكاة الزروع والثمار والأنعام والركاز والمعادن. الحساب أداة مساعدة، ولو عندك حالة خاصة (دين، تجارة، ذهب استخدام) راجع عالمًا أو دار الإفتاء. <button class="linkbtn" id="gotoPrivacy" type="button">اقرأ سياسة الخصوصية</button></div>'
-    + '<p class="foot">الزكاة = ٢٫٥٪ من الصافي الخاضع بعد بلوغ النصاب ومرور حول هجري.</p>'
+    + '<p class="foot">الزكاة = 2.5% من الصافي الخاضع بعد بلوغ النصاب ومرور حول هجري.</p>'
     + '</div>';
   bindApp();
   renderSaveDot();
