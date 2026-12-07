@@ -1346,7 +1346,7 @@ function nisabCompareHtml(){
   const altLabel = altBasis==='gold' ? 'ذهب فقط' : 'أدنى النصابين';
   const curLabel = c.nisabBasis==='gold' ? 'ذهب فقط' : c.nisabBasis==='silver' ? 'فضة فقط' : 'أدنى النصابين';
   const unit = cur();
-  const res = x => (x.reached ? fmt(x.left)+' '+unit : '٠ '+unit);
+  const res = x => (x.reached ? fmt(x.left)+' '+unit : '0 '+unit);
   return '<p class="hint">مقارنة أساس النصاب — على أساس «'+altLabel+'»: النصاب '+fmt(alt.nisab)+' '+unit+'، والنتيجة '+res(alt)+'؛ وعلى أساسك الحالي «'+curLabel+'»: النصاب '+fmt(c.nisab)+' '+unit+'، والنتيجة '+res(c)+'.</p>';
 }
 
@@ -1469,7 +1469,7 @@ async function doSignup(ev){
   ev.preventDefault();
   const email = document.getElementById('email').value.trim();
   const password = document.getElementById('password').value;
-  if (password.length < 6){ S.authErr='كلمة السر لازم تكون ٦ حروف على الأقل.'; render(); return; }
+  if (password.length < 6){ S.authErr='كلمة السر لازم تكون 6 حروف على الأقل.'; render(); return; }
   S.authBusy=true; S.authErr=''; S.authMsg=''; render();
   const { data, error } = await sb.auth.signUp({ email, password, options:{ emailRedirectTo: location.origin + location.pathname } });
   S.authBusy=false;
@@ -1490,7 +1490,7 @@ async function doReset(ev){
 async function doUpdatePassword(ev){
   ev.preventDefault();
   const p1 = document.getElementById('pw1').value, p2 = document.getElementById('pw2').value;
-  if (p1.length<6){ S.authErr='كلمة السر لازم تكون ٦ حروف على الأقل.'; render(); return; }
+  if (p1.length<6){ S.authErr='كلمة السر لازم تكون 6 حروف على الأقل.'; render(); return; }
   if (p1!==p2){ S.authErr='كلمتا السر مش متطابقتين.'; render(); return; }
   S.authBusy=true; S.authErr=''; render();
   const { error } = await sb.auth.updateUser({ password:p1 });
@@ -2104,10 +2104,10 @@ function viewSettings(){
     + '<button type="button" data-nisabmode="manual" class="'+(S.st.mode==='manual'?'on':'')+'">أدخله بنفسي</button></div>';
   if (S.st.mode==='gold'){
     h += '<label>عيار الذهب للنصاب</label><select id="st_karat">'
-      + '<option value="24"'+(S.st.karat==='24'?' selected':'')+'>عيار ٢٤</option></select>';
+      + '<option value="24"'+(S.st.karat==='24'?' selected':'')+'>عيار 24</option></select>';
     h += '<label>عدد جرامات النصاب</label><input inputmode="decimal" id="st_grams" value="'+esc(S.st.grams)+'">';
     h += '<label>سعر جرام احتياطي ('+cur()+') لو الأسعار اللحظية مش متاحة</label><input inputmode="decimal" id="st_goldPrice" value="'+esc(S.st.goldPrice)+'">';
-    h += '<p class="hint">الشائع ٨٥ جرام ذهب عيار ٢٤ (أو ما يعادله). السعر بيتجاب تلقائيًا، والرقم اليدوي بيتستخدم بس لو الاتصال فشل.</p>';
+    h += '<p class="hint">الشائع 85 جرام ذهب عيار 24 (أو ما يعادله). السعر بيتجاب تلقائيًا، والرقم اليدوي بيتستخدم بس لو الاتصال فشل.</p>';
     h += '<label>أساس النصاب</label><select id="st_nisabBasis">'
       + '<option value="lower"'+(S.st.nisabBasis==='lower'?' selected':'')+'>أدنى النصابين — ذهب أو فضة، أيهما أقل (الأحوط للفقراء)</option>'
       + '<option value="gold"'+(S.st.nisabBasis==='gold'?' selected':'')+'>ذهب فقط — 85 جم</option>'
