@@ -203,7 +203,7 @@ function bodyText(document) { return (document.getElementById('app') || {}).text
   await tick();
   let p = JSON.parse(ev(window, 'JSON.stringify(S.pays)'))[0];
   check('T11 USD pay stored with original + converted + rate', p.origAmount === 100 && p.origCcy === 'USD' && p.amount === 4800 && p.ccy === 'EGP' && p.rate === 48, JSON.stringify(p));
-  check('T11 pays list shows the original amount/currency', /١٠٠ دولار/.test(bodyText(document)));
+  check('T11 pays list shows the original amount/currency', /100 دولار/.test(bodyText(document)));
   c = calc(window);
   check('T11 calc totals unchanged (paid = converted 4800, left 10200)', c.paid === 4800 && c.left === 10200, JSON.stringify(c));
   ev(window, `window.__csv=null; window.downloadFile=(n,content,t)=>{window.__csv=content;};`);

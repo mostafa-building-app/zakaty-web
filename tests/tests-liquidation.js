@@ -84,7 +84,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('L1e summary shows the pending callout (الحول لم يكتمل بعد)', /الحول لم يكتمل بعد/.test(document.body.textContent || '') && c.pending === 12500);
   const entry = document.querySelector('.entry.sold');
   check('L1f sold entry is struck-through with مبيع badge', !!entry && !!entry.querySelector('.strike') && /مبيع/.test(entry.textContent || ''));
-  check('L1f sold entry shows sale date + amount', !!entry && /مبلغ البيع/.test(entry.textContent || '') && /٥٠٠٬٠٠٠|500000/.test(entry.textContent || ''), entry ? entry.textContent : 'no sold entry');
+  check('L1f sold entry shows sale date + amount', !!entry && /مبلغ البيع/.test(entry.textContent || '') && /500,000|500000/.test(entry.textContent || ''), entry ? entry.textContent : 'no sold entry');
   check('L1f no second تسييل action on a sold item', !document.querySelector('[data-sellask="ast:g1"]'));
   check('L1f no تعديل button on a sold item', !document.querySelector('[data-editask="ast:g1"]'));
   check('L1f إلغاء البيع action exists on a sold item', !!document.querySelector('[data-unsell="ast:g1"]'));

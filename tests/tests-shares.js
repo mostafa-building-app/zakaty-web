@@ -170,7 +170,7 @@ function fmt(window, n) { return ev(window, 'fmt(' + n + ')'); }
   ev(window, `window.__csv=null; window.downloadFile=(n,content,t)=>{window.__csv=content;};`);
   ev(window, `exportCSV();`);
   let csv = ev(window, 'window.__csv') || '';
-  check('S11c CSV shows the ratio method text', /نسبة الأصول الزكوية ٣٠%/.test(csv) && /القاعدة/.test(csv), csv.slice(0, 800));
+  check('S11c CSV shows the ratio method text', /نسبة الأصول الزكوية 30%/.test(csv) && /القاعدة/.test(csv), csv.slice(0, 800));
   // Load: a cloud row carrying a hold item keeps its method.
   ev(window, `sb.from = () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { data: { settings: { base:'EGP', karat:'24', mode:'manual', goldPrice:'', grams:'85', manualNisab:'1000', hawlStart:'2025-06-15' }, incomes:[], assets:[{id:'s1',kind:'invest',name:'أسهم اقتناء',amount:100000,ccy:'EGP',ownedDate:'2025-06-15',investPurpose:'hold',holdMethod:'ratio',zakatRatio:30}], pays:[] } }, error: null }) }) }), upsert: async () => ({ error: null }) });`);
   await ev(window, `loadState('test-user')`);
@@ -207,7 +207,7 @@ function fmt(window, n) { return ev(window, 'fmt(' + n + ')'); }
     {id:'h3',kind:'invest',name:'اقتناء تقدير',amount:100000,ccy:'EGP',ownedDate:'2025-06-15',investPurpose:'hold',holdMethod:'proxy25'}
   ]; render();`);
   const texts = JSON.parse(ev(window, 'JSON.stringify(S.assets.map(a=>holdMethodText(a)))'));
-  check('S14a ratio entry text', /نسبة الأصول الزكوية ٣٠%/.test(texts[0]), texts[0]);
+  check('S14a ratio entry text', /نسبة الأصول الزكوية 30%/.test(texts[0]), texts[0]);
   check('S14b dividends entry text', /الأرباح فقط/.test(texts[1]), texts[1]);
   check('S14c proxy25 entry text', /تقدير 25%/.test(texts[2]), texts[2]);
   click(document, '[data-tab="sum"]');

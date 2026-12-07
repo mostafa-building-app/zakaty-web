@@ -138,6 +138,26 @@ const MIXED = `S.assets=[
   check('O8b unknown kind counted as invalid for review', calc(window).invalidCount === 1);
   check('O8c no kind line rendered for the unknown kind', document.querySelectorAll('[data-kinddetail]').length === 0);
 
+  // ============ O9. DISPLAYED NUMBERS ARE CEILED INTEGERS, NO FRACTIONS ============
+  console.log('\n-- O9. all displayed numbers are rounded up, no fractions --');
+  check('O9a fmt rounds a fraction up', ev(window, "fmt(719919.42)") === (719920).toLocaleString('en-US'));
+  check('O9b fmt rounds .5 up', ev(window, "fmt(22187.5)") === (22188).toLocaleString('en-US'));
+  check('O9c fmt leaves integers unchanged', ev(window, "fmt(100000)") === (100000).toLocaleString('en-US'));
+  check('O9d fmt(0) is zero', ev(window, "fmt(0)") === (0).toLocaleString('en-US'));
+  // The rendered overview shows the ceiled gold value (g21*40 has fractions).
+  fresh(window, 'gold');
+  ev(window, `S.rates={ts:Date.now(),date:'2026-12-03',usd:{usd:1,egp:48,xau:${1 / 3766.67},xag:${1 / 46.4855}},fx:'live',gold:'live',silver:'live'}; S.ratePhase='ok'; render();`);
+  ev(window, MIXED);
+  const goldLine = [...document.querySelectorAll('[data-kinddetail="gold"]')].map(b=>b.textContent).join(' ');
+  const goldCeil = Math.ceil(ev(window, 'goldGram(21)') * 40).toLocaleString('en-US');
+  check('O9e overview gold line shows the ceiled integer value', goldLine.includes(goldCeil) && !/[٠-٩٫]/.test(goldLine), goldLine);
+  // Visible text only: the page's own <script> contains a parser that
+  // mentions the Arabic separators, so strip scripts/styles first.
+  const clone = document.body.cloneNode(true);
+  clone.querySelectorAll('script,style').forEach(n=>n.remove());
+  const visibleTxt = clone.textContent || '';
+  check('O9f no Eastern Arabic digits anywhere in the visible summary', !/[٠-٩٫٬]/.test(visibleTxt));
+
   dom.window.close();
   process.exitCode = summary('overview + kind details');
 })().catch(e => { console.error(e); process.exit(1); });

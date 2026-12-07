@@ -275,7 +275,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   c = calc(window);
   check('J1 600000 dated 2025-06-15 -> due 15000', c.due === 15000, JSON.stringify(c));
   click(document, '[data-tab="sum"]');
-  check('J1 headline shows due 15000', /الزكاة المستحقة: ١٥٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('J1 headline shows due 15000', /الزكاة المستحقة: 15,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
 
   dom.window.close();
   process.exitCode = summary('fatwa recommendations 1-7');

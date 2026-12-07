@@ -188,7 +188,7 @@ function pricedEnds(window, y, m, asOf, price) {
   // Step 1: pick Jan 2020.
   setSelect(window, document, '#acc_startYear', '2020');
   setSelect(window, document, '#acc_startMonth', '1');
-  check('D2a banner shows hawl start 1 Jan 2020', /الحول سيبدأ من: ١ يناير ٢٠٢٠/.test(document.body.textContent || ''));
+  check('D2a banner shows hawl start 1 Jan 2020', /الحول سيبدأ من: 1 يناير 2020/.test(document.body.textContent || ''));
   click(document, '#acc_next1');
   check('D2b step 2 reached (grams input present)', !!document.querySelector('#acc_grams'));
   // Step 2: 400g, karat 21 → pure 350.
@@ -196,7 +196,7 @@ function pricedEnds(window, y, m, asOf, price) {
   const chip21 = document.querySelector('[data-acc-karat="21"]');
   if (!chip21) throw new Error('missing karat chip 21');
   chip21.click();
-  check('D3a pure-equivalent readout shows 350g', /٣٥٠/.test(text(document, '#acc_pureEq') || ''));
+  check('D3a pure-equivalent readout shows 350g', /350/.test(text(document, '#acc_pureEq') || ''));
   click(document, '#acc_next2');
   const yearRows = document.querySelectorAll('.acc-year').length;
   check('D3b step 3 shows one row per completed year', yearRows === THISY - 2020, 'rows=' + yearRows + ' expected=' + (THISY - 2020));

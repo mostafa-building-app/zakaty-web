@@ -52,20 +52,20 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   let c = calc(window);
   check('P1 setup: due=15000 paid=0 left=15000', c.due === 15000 && c.paid === 0 && c.left === 15000, JSON.stringify(c));
   click(document, '[data-tab="sum"]');
-  check('P1 before payment: headline shows gross 15000', /الزكاة المستحقة: ١٥٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P1 before payment: headline shows gross 15000', /الزكاة المستحقة: 15,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
 
   pay(window, document, 5000, null);
   await tick();
   c = calc(window);
   check('P1 after 5000: due=15000 paid=5000 left=10000 over=0', c.due === 15000 && c.paid === 5000 && c.left === 10000 && c.over === 0, JSON.stringify(c));
   click(document, '[data-tab="sum"]');
-  check('P1 headline now shows REMAINING 10000', /الزكاة المستحقة: ١٠٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
-  check('P1 summary hero shows remaining 10000', /الزكاة المستحقة١٠٬٠٠٠ جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
+  check('P1 headline now shows REMAINING 10000', /الزكاة المستحقة: 10,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P1 summary hero shows remaining 10000', /الزكاة المستحقة10,000 جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
   let f = facts(document);
-  check('P1 summary shows المستحق 15000', f.some(x => x === 'المستحق١٥٬٠٠٠ جنيه'), JSON.stringify(f));
-  check('P1 summary shows المدفوع 5000', f.some(x => x === 'المدفوع٥٬٠٠٠ جنيه'), JSON.stringify(f));
-  check('P1 summary shows المتبقي 10000', f.some(x => x === 'المتبقي١٠٬٠٠٠ جنيه'), JSON.stringify(f));
-  check('P1 banner shows remaining 10000', /الزكاة المستحقة الآن ١٠٬٠٠٠ جنيه/.test(document.body.textContent || ''), (document.querySelector('.banner') || {}).textContent);
+  check('P1 summary shows المستحق 15000', f.some(x => x === 'المستحق15,000 جنيه'), JSON.stringify(f));
+  check('P1 summary shows المدفوع 5000', f.some(x => x === 'المدفوع5,000 جنيه'), JSON.stringify(f));
+  check('P1 summary shows المتبقي 10000', f.some(x => x === 'المتبقي10,000 جنيه'), JSON.stringify(f));
+  check('P1 banner shows remaining 10000', /الزكاة المستحقة الآن 10,000 جنيه/.test(document.body.textContent || ''), (document.querySelector('.banner') || {}).textContent);
 
   // ============ P2. FULL PAYMENT + OVERPAYMENT ============
   console.log('\n-- P2. pay the rest, then overpay --');
@@ -74,8 +74,8 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   c = calc(window);
   check('P2 full payment: left=0 over=0', c.left === 0 && c.over === 0 && c.paid === 15000, JSON.stringify(c));
   click(document, '[data-tab="sum"]');
-  check('P2 headline says paid (0 + تم سدادها)', /الزكاة المستحقة: ٠/.test(text(document, '#headLine') || '') && /تم سدادها/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
-  check('P2 hero label says تم سدادها, value 0', /تم سدادها/.test(text(document, '.hero') || '') && /٠ جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
+  check('P2 headline says paid (0 + تم سدادها)', /الزكاة المستحقة: 0/.test(text(document, '#headLine') || '') && /تم سدادها/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P2 hero label says تم سدادها, value 0', /تم سدادها/.test(text(document, '.hero') || '') && /0 جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
   check('P2 banner says fully paid', /تم سداد الزكاة المستحقة كاملة/.test(document.body.textContent || ''));
   pay(window, document, 2000, null);
   await tick();
@@ -83,8 +83,8 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('P2 overpay: left=0 over=2000, never negative', c.left === 0 && c.over === 2000 && c.paid === 17000, JSON.stringify(c));
   click(document, '[data-tab="sum"]');
   f = facts(document);
-  check('P2 overpayment noted as زيادة عن المستحق 2000', f.some(x => x === 'زيادة عن المستحق٢٬٠٠٠ جنيه'), JSON.stringify(f));
-  check('P2 headline still 0 after overpay', /الزكاة المستحقة: ٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P2 overpayment noted as زيادة عن المستحق 2000', f.some(x => x === 'زيادة عن المستحق2,000 جنيه'), JSON.stringify(f));
+  check('P2 headline still 0 after overpay', /الزكاة المستحقة: 0/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
 
   // ============ P3. PAYMENT WITH ONLY PENDING ZAKAT (NO DUE) ============
   console.log('\n-- P3. payment while only pending (item dated today) --');
@@ -103,7 +103,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   click(document, '[data-tab="pay"]');
   check('P3 pays view labels it مدفوع مقدماً', /مدفوع مقدماً/.test(document.body.textContent || ''));
   click(document, '[data-tab="sum"]');
-  check('P3 headline still shows expected, not due', /الزكاة المتوقعة: ١٥٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P3 headline still shows expected, not due', /الزكاة المتوقعة: 15,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
 
   // ============ P4. CYCLE-START FIX: payment before global hawlStart ============
   console.log('\n-- P4. payment dated before global hawlStart but after item hawl start --');
@@ -116,7 +116,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   c = calc(window);
   check('P4 payment 2025-12-15 COUNTS now: paid=5000 left=10000', c.paid === 5000 && c.left === 10000, JSON.stringify(c));
   click(document, '[data-tab="sum"]');
-  check('P4 headline shows remaining 10000', /الزكاة المستحقة: ١٠٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P4 headline shows remaining 10000', /الزكاة المستحقة: 10,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
   // and a payment BEFORE the item's hawl start still does not count
   pay(window, document, 3000, 1, 1, 2025);
   await tick();
@@ -135,12 +135,12 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   fresh(window);
   ev(window, `S.assets=[{id:'a1',kind:'cash',name:'x',amount:200000,ccy:'EGP',ownedDate:'2025-06-15'}]; render();`);
   c = calc(window);
-  check('P5 no-payment headline identical to old text', text(document, '#headLine') === 'الزكاة المستحقة: ٥٬٠٠٠ جنيه', text(document, '#headLine'));
+  check('P5 no-payment headline identical to old text', text(document, '#headLine') === 'الزكاة المستحقة: 5,000 جنيه', text(document, '#headLine'));
   fresh(window);
   ev(window, `S.assets=[{id:'a1',kind:'cash',name:'x',amount:200000,ccy:'EGP',ownedDate:'2025-06-15'},{id:'a2',kind:'cash',name:'y',amount:100000,ccy:'EGP',ownedDate:''}]; S.st.hawlStart='2026-11-01'; S.pays=[{id:'p1',date:'2026-12-01',to:'x',amount:2000,ccy:'EGP'}]; render();`);
   c = calc(window);
   check('P5 mixed due+pending: due=5000 pending=2500 paid=2000 left=3000', c.due === 5000 && c.pending === 2500 && c.paid === 2000 && c.left === 3000, JSON.stringify(c));
-  check('P5 mixed headline: remaining 3000 + pending 2500', /الزكاة المستحقة: ٣٬٠٠٠ جنيه — والمتوقعة: ٢٬٥٠٠ جنيه/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('P5 mixed headline: remaining 3000 + pending 2500', /الزكاة المستحقة: 3,000 جنيه — والمتوقعة: 2,500 جنيه/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
   check('P5 mixed: payment did not reduce pending', c.pending === 2500 && c.dueProjected === 7500, JSON.stringify(c));
 
   // ============ P6. LEFTOVER (a): failed Add keeps date dropdowns ============

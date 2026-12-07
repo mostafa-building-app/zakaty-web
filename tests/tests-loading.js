@@ -4,7 +4,7 @@
 // inspected exactly as a real login/reload would show it.
 //
 // Bug: on login (and reload) the Summary briefly rendered the empty state
-// (all ٠ جنيه + "مالك ما بلغش النصاب") before saved data arrived.
+// (all 0 جنيه + "مالك ما بلغش النصاب") before saved data arrived.
 // Fix: render() shows the loading skeleton until the first load completes
 // (Supabase data + a rates attempt settled), and the app view is gated on it.
 const fs = require('fs');

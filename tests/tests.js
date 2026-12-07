@@ -62,8 +62,8 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('A1 dueProjected = 5000', c.dueProjected === 5000);
   check('A1 pendingTotal = 0', c.pendingTotal === 0);
   click(document, '[data-tab="sum"]');
-  check('A1 headline shows DUE amount', /الزكاة المستحقة: ٥٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
-  check('A1 summary hero shows due 5000', /الزكاة المستحقة٥٬٠٠٠ جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
+  check('A1 headline shows DUE amount', /الزكاة المستحقة: 5,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('A1 summary hero shows due 5000', /الزكاة المستحقة5,000 جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
   check('A1 due banner shown', /ميعاد الزكاة حلّ/.test(document.body.textContent || ''));
   click(document, '[data-tab="sav"]');
   check('A1 list shows owned + hawl due date', /ميعاد حوله/.test(document.body.textContent || ''));
@@ -82,7 +82,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('A2 hawlState = pending', c.hawlState === 'pending');
   check('A2 nextDueDate = hawl anniversary of 2026-11-01', c.nextDueDate === ev(window, `hawlDueDate('2026-11-01')`), c.nextDueDate);
   click(document, '[data-tab="sum"]');
-  check('A2 headline shows expected with due date', /الزكاة المتوقعة: ٥٬٠٠٠/.test(text(document, '#headLine') || '') && /تستحق في/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('A2 headline shows expected with due date', /الزكاة المتوقعة: 5,000/.test(text(document, '#headLine') || '') && /تستحق في/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
 
   console.log('\n-- A3. mixed: one due (2025) + one pending (2026-11) --');
   fresh(window);
@@ -94,10 +94,10 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('A3 hawlState = mixed', c.hawlState === 'mixed');
   click(document, '[data-tab="sum"]');
   const hl = text(document, '#headLine') || '';
-  check('A3 headline shows due AND pending', /المستحقة: ٥٬٠٠٠/.test(hl) && /والمتوقعة: ٥٬٠٠٠/.test(hl), hl);
+  check('A3 headline shows due AND pending', /المستحقة: 5,000/.test(hl) && /والمتوقعة: 5,000/.test(hl), hl);
   const sumText = document.body.textContent || '';
   check('A3 summary shows both amounts', /المتوقعة \(معلّقة\)/.test(sumText) && /جزء من الزكاة مستحق الآن/.test(sumText));
-  check('A3 banner shows due + pending', /ميعاد الزكاة حلّ/.test(sumText) && /والمتوقعة ٥٬٠٠٠/.test(sumText));
+  check('A3 banner shows due + pending', /ميعاد الزكاة حلّ/.test(sumText) && /والمتوقعة 5,000/.test(sumText));
 
   // ============ B. DROPDOWN BEHAVIOUR ============
   console.log('\n-- B. dropdown behaviour --');
@@ -209,7 +209,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('C2 hawlStart committed 2025-06-01', ev(window, 'S.st.hawlStart') === '2025-06-01');
   c = calc(window);
   check('C2 dateless item falls back to global hawl -> due', c.due === 5000 && c.hawlState === 'due', JSON.stringify(c));
-  check('C2 headline updated live to due', /الزكاة المستحقة: ٥٬٠٠٠/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
+  check('C2 headline updated live to due', /الزكاة المستحقة: 5,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
   click(document, '[data-tab="sum"]');
   click(document, '[data-tab="set"]');
   await tick();
@@ -272,7 +272,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   ev(window, `S.assets=[{id:'a1',kind:'cash',name:'x',amount:200000,ccy:'EGP',ownedDate:''}]; S.st.hawlStart='2025-06-01'; render();`);
   c = calc(window);
   check('E1 global due: due=5000, projected=5000, state=due', c.due === 5000 && c.dueProjected === 5000 && c.hawlState === 'due', JSON.stringify(c));
-  check('E1 headline identical to old text', text(document, '#headLine') === 'الزكاة المستحقة: ٥٬٠٠٠ جنيه', text(document, '#headLine'));
+  check('E1 headline identical to old text', text(document, '#headLine') === 'الزكاة المستحقة: 5,000 جنيه', text(document, '#headLine'));
   fresh(window);
   ev(window, `S.assets=[{id:'a1',kind:'cash',name:'x',amount:200000,ccy:'EGP',ownedDate:''}]; S.st.hawlStart='2026-11-01'; render();`);
   c = calc(window);

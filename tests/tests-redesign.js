@@ -47,10 +47,10 @@ function chooseHawl(window, document, prefix, yes) {
   check('R1a due 15000 (setup)', c.due === 15000 && c.left === 15000, JSON.stringify(c));
   check('R1b hero exists, old .fact.big is gone', !!document.querySelector('.hero') && !document.querySelector('.fact.big'));
   check('R1c hero label is الزكاة المستحقة', /الزكاة المستحقة/.test(text(document, '.hero') || ''));
-  check('R1d hero value is 15,000 جنيه', /١٥٬٠٠٠ جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
+  check('R1d hero value is 15,000 جنيه', /15,000 جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
   check('R1e hero subline mentions الصافي الخاضع and النصاب', /الصافي الخاضع/.test(text(document, '.hero') || '') && /النصاب/.test(text(document, '.hero') || ''));
   fresh(window, 'gold');
-  check('R1f empty account: hero value is 0 جنيه', /٠ جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
+  check('R1f empty account: hero value is 0 جنيه', /0 جنيه/.test(text(document, '.hero') || ''), text(document, '.hero'));
 
   // ============ R2. ZAKAT STEPS ============
   console.log('\n-- R2. zakat steps stepper --');
