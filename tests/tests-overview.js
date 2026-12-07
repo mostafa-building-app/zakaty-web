@@ -65,7 +65,7 @@ const MIXED = `S.assets=[
   check('O1c 9 clickable kind lines in the overview', btns.length === 9, 'found ' + btns.length);
   const bodyTxt = document.body.textContent || '';
   check('O1d overview shows the short labels (عقارات، سيارات، ذهب)', /عقارات/.test(bodyTxt) && /سيارات/.test(bodyTxt) && /ذهب/.test(bodyTxt));
-  check('O1e exempt fact removed (it duplicated the kind lines); payments count still shown', !/ممتلكات غير خاضعة/.test(bodyTxt) && /عدد الدفعات/.test(bodyTxt));
+  check('O1e both bottom facts removed (exempt + payments); kind lines only', !/ممتلكات غير خاضعة/.test(bodyTxt) && !/عدد الدفعات/.test(bodyTxt));
 
   // ============ O2. KIND LINE OPENS ITS DETAIL PAGE ============
   console.log('\n-- O2. tapping a kind opens its details page --');
