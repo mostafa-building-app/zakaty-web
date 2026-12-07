@@ -1624,10 +1624,8 @@ function viewSummary(){
   } else {
     h += '<p class="hint">لسه مفيش بنود مسجلة — أضف أول بند من صفحتي المدخرات والممتلكات.</p>';
   }
-  h += '<div class="facts">'
-    + (c.missing>0?fact('بنود سعرها مش متاح', fmt(c.missing)):'')
-    + fact('عدد الدفعات', fmt(c.yearPays.length))
-    + '</div></div>';
+  if (c.missing>0) h += '<div class="facts">' + fact('بنود سعرها مش متاح', fmt(c.missing)) + '</div>';
+  h += '</div>';
   return h;
 }
 // صفحة تفاصيل نوع واحد من «صورة عامة»: كل بند باسمه وقيمته وتواريخ
