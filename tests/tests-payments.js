@@ -191,7 +191,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   // ============ P7. LEFTOVER (b): wording — income history REMOVED (4 Dec 2026) ============
   console.log('\n-- P7. leftover الدخل wording --');
   fresh(window);
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   check('P7 export button says المدخرات والممتلكات والدفعات', (document.querySelector('#exportCsv') || {}).textContent === 'تصدير CSV (المدخرات والممتلكات والدفعات)', (document.querySelector('#exportCsv') || {}).textContent);
   click(document, '[data-tab="sum"]');
   check('P7 summary fact إجمالي الدخل السابق المسجل is GONE', !facts(document).some(x => x.startsWith('إجمالي الدخل السابق المسجل')), JSON.stringify(facts(document)));

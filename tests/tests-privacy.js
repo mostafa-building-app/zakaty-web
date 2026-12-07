@@ -179,9 +179,10 @@ async function bootPriv({ startSession, seedRates }) {
     t.resolveLast(okRow(CLOUD_DATA));
     await sleep(400);
     check('3.2 app loaded, due = 15000', t.state().due === 15000, JSON.stringify(t.state()));
-    check('3.3 eight tabs present', t.tabLabels().length === 8, t.tabLabels().join(', '));
-    check('3.4 last tab is الخصوصية', t.tabLabels()[7] === 'الخصوصية', t.tabLabels().join(', '));
-    t.clickTab('priv');
+    check('3.3 six tabs present', t.tabLabels().length === 6, t.tabLabels().join(', '));
+    check('3.4 last tab is عن الزكاة', t.tabLabels()[5] === 'عن الزكاة', t.tabLabels().join(', '));
+    t.document.getElementById('hdrSettings').click();
+    t.document.getElementById('setPriv').click();
     await sleep(100);
     check('3.5 privacy tab active', t.state().tab === 'priv');
     const missing = KEY_PHRASES.filter(p => !t.appText().includes(p));
@@ -204,12 +205,14 @@ async function bootPriv({ startSession, seedRates }) {
     gc.click();
     await sleep(100);
     check('3.13 gotoCalc returns to summary', t.state().tab === 'sum');
-    // tab hopping stays stable
+    // navigation hopping stays stable (via the real routes: tabs, footer link, gear, settings link row)
     t.clickTab('about'); await sleep(80);
-    t.clickTab('priv'); await sleep(80);
-    t.clickTab('set'); await sleep(80);
-    t.clickTab('priv'); await sleep(80);
-    check('3.14 tab hopping ends on privacy without errors', t.state().tab === 'priv' && t.appText().includes('الخصوصية وحماية البيانات'));
+    t.clickTab('sum'); await sleep(80);
+    t.document.getElementById('gotoPrivacy').click(); await sleep(80);
+    t.document.getElementById('gotoCalc').click(); await sleep(80);
+    t.document.getElementById('hdrSettings').click(); await sleep(80);
+    t.document.getElementById('setPriv').click(); await sleep(80);
+    check('3.14 navigation hopping ends on privacy without errors', t.state().tab === 'priv' && t.appText().includes('الخصوصية وحماية البيانات'));
     // loading gate: no zero-summary frame before the load settled
     const earlyZero = t.frames.filter(f => f.kind === 'ZERO-SUMMARY' && !f.dataLoaded);
     check('3.15 no zero-summary frame before data loaded', earlyZero.length === 0, JSON.stringify(earlyZero));
@@ -233,7 +236,8 @@ async function bootPriv({ startSession, seedRates }) {
     check('4.3c empty state shown after setup', t.appText().includes('ما بلغش النصاب'));
     const earlyZero = t.frames.filter(f => f.kind === 'ZERO-SUMMARY' && !f.dataLoaded);
     check('4.4 no zero-summary frame before data loaded', earlyZero.length === 0, JSON.stringify(earlyZero));
-    t.clickTab('priv');
+    t.document.getElementById('hdrSettings').click();
+    t.document.getElementById('setPriv').click();
     await sleep(100);
     const missing = KEY_PHRASES.filter(p => !t.appText().includes(p));
     check('4.5 privacy tab renders on empty account', missing.length === 0, 'missing: ' + missing.join(' | '));

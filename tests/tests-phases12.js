@@ -97,7 +97,7 @@ function bodyText(document) { return (document.getElementById('app') || {}).text
   const alt = JSON.parse(ev(window, 'JSON.stringify(calc({nisabBasis:"gold"}))'));
   check('P07 alternate-basis calc is gold nisab, totals unchanged otherwise', approx(alt.nisab, goldNisab) && alt.due === 15000, JSON.stringify(alt));
   check('P07 current-basis calc still lower (silver) nisab', approx(calc(window).nisab, silverNisab));
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   check('P07 settings shows the comparison line too', /مقارنة أساس النصاب/.test(bodyText(document)));
   check('P07 switching the setting still works (read-only line, no change)', ev(window, 'S.st.nisabBasis') === 'lower');
 
@@ -258,7 +258,8 @@ function bodyText(document) { return (document.getElementById('app') || {}).text
   // ============ T-09. privacy wording ============
   console.log('\n-- T-09. privacy wording --');
   fresh(window);
-  click(document, '[data-tab="priv"]');
+  click(document, '#hdrSettings');
+  click(document, '#setPriv');
   const privText = bodyText(document);
   check('T09 privacy states the owner has admin access', /مالك التطبيق يستطيع الوصول/.test(privText) && /لأغراض الدعم والتشغيل/.test(privText));
   check('T09 privacy lists third parties by name', /currency-api/.test(privText) && /gold-api/.test(privText) && /Coinbase/.test(privText) && /jsDelivr/.test(privText));

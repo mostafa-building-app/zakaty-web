@@ -34,7 +34,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   // ============ FIX 1. NISAB BASIS IS 85g 24k, NOT 21k ============
   console.log('\n-- N1. settings nisab note + karat dropdown --');
   fresh(window, 'gold');
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   let setText = document.body.textContent || '';
   check('N1 settings note states 85g 24k basis', /85 جم عيار 24/.test(setText), setText.slice(0, 600));
   check('N1 settings view has NO 21k nisab claim', !/عيار 21/.test(setText) && !/عيار ٢١/.test(setText));

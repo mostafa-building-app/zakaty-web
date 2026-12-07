@@ -201,7 +201,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   console.log('\n-- C. settings hawl dropdowns --');
   fresh(window);
   ev(window, `S.assets=[{id:'a1',kind:'cash',name:'x',amount:200000,ccy:'EGP',ownedDate:''}]; render();`);
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   check('C1 settings has hawl dropdowns', !!document.querySelector('#st_hawlStart_d') && !!document.querySelector('#st_hawlStart_m') && !!document.querySelector('#st_hawlStart_y'));
   check('C1 no native date input for hawl', !document.querySelector('input[type="date"]#st_hawlStart'));
   pickDate(window, document, 'st_hawlStart', 1, 6, 2025);
@@ -211,7 +211,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
   check('C2 dateless item falls back to global hawl -> due', c.due === 5000 && c.hawlState === 'due', JSON.stringify(c));
   check('C2 headline updated live to due', /الزكاة المستحقة: 5,000/.test(text(document, '#headLine') || ''), text(document, '#headLine'));
   click(document, '[data-tab="sum"]');
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   await tick();
   check('C3 settings reload prefills 1/6/2025',
     document.querySelector('#st_hawlStart_d').value === '1' && document.querySelector('#st_hawlStart_m').value === '6' && document.querySelector('#st_hawlStart_y').value === '2025');

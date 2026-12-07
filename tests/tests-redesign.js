@@ -58,6 +58,7 @@ function chooseHawl(window, document, prefix, yes) {
   let steps = [...document.querySelectorAll('.step')];
   check('R2a empty account: 4 steps, first is current', steps.length === 4 && steps[0].className.includes('now') && !steps[0].className.includes('done'));
   check('R2b step labels in order', JSON.stringify(steps.map(s => s.querySelector('.lbl').textContent.trim())) === JSON.stringify(['تسجيل المال', 'بلوغ النصاب', 'اكتمال الحول', 'السداد']), JSON.stringify(steps.map(s => s.querySelector('.lbl').textContent.trim())));
+  check('R2f stepper card precedes the hero (top of the page)', (() => { const st = document.querySelector('.steps'), he = document.querySelector('.hero'); return !!st && !!he && (st.compareDocumentPosition(he) & 4) !== 0; })());
   ev(window, DUE_CASH);
   steps = [...document.querySelectorAll('.step')];
   check('R2c due account: first 3 done, السداد is current', steps[0].className.includes('done') && steps[1].className.includes('done') && steps[2].className.includes('done') && steps[3].className.includes('now'), JSON.stringify(steps.map(s => s.className)));
@@ -137,7 +138,8 @@ function chooseHawl(window, document, prefix, yes) {
   // ============ R8. SETTINGS CARDS ============
   console.log('\n-- R8. settings grouped in cards --');
   fresh(window, 'gold');
-  click(document, '[data-tab="set"]');
+  check('R8x tabs bar shows 6 tabs, no Settings/Privacy buttons', document.querySelectorAll('.tabs [data-tab]').length === 6 && !document.querySelector('[data-tab="set"]') && !document.querySelector('[data-tab="priv"]'));
+  click(document, '#hdrSettings');
   const hijri = ev(window, 'hijriToday()');
   check('R8a Hijri card shows today\'s Hijri date', (document.querySelector('.card .info-v') || {}).textContent === hijri, (document.querySelector('.card .info-v') || {}).textContent + ' vs ' + hijri);
   check('R8b nisab mode is a segmented control (no #st_mode select)', !document.querySelector('#st_mode') && document.querySelectorAll('[data-nisabmode]').length === 2);
@@ -150,7 +152,7 @@ function chooseHawl(window, document, prefix, yes) {
   check('R8f about card rows: version 1.0, rate 2.5%, nisab 85g', !!aboutCard && /1\.0/.test(aboutCard.textContent) && /2\.5%/.test(aboutCard.textContent) && /85 جم/.test(aboutCard.textContent), aboutCard ? aboutCard.textContent.slice(0, 120) : 'no card');
   click(document, '#setAbout');
   check('R8g about link row opens the About tab', ev(window, 'S.tab') === 'about');
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   click(document, '#setPriv');
   check('R8h privacy link row opens the Privacy tab', ev(window, 'S.tab') === 'priv');
 

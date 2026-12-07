@@ -80,7 +80,7 @@ async function tick(ms = 30) { await new Promise(r => setTimeout(r, ms)); }
 
   console.log('\n-- A6. settings UI for nisab basis --');
   fresh(window, 'gold');
-  click(document, '[data-tab="set"]');
+  click(document, '#hdrSettings');
   const basisOpts = [...document.querySelectorAll('#st_nisabBasis option')].map(o => o.value);
   check('A6 basis select exists with 3 options', basisOpts.join(',') === 'lower,gold,silver', basisOpts.join(','));
   check('A6 settings explains the councils view', /أدنى النصابين/.test(document.body.textContent || '') && /اللجنة الدائمة/.test(document.body.textContent || ''));
