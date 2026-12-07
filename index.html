@@ -1625,7 +1625,6 @@ function viewSummary(){
     h += '<p class="hint">لسه مفيش بنود مسجلة — أضف أول بند من صفحتي المدخرات والممتلكات.</p>';
   }
   h += '<div class="facts">'
-    + fact('ممتلكات غير خاضعة', fmt(c.exempt)+' '+cur())
     + (c.missing>0?fact('بنود سعرها مش متاح', fmt(c.missing)):'')
     + fact('عدد الدفعات', fmt(c.yearPays.length))
     + '</div></div>';
